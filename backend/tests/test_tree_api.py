@@ -16,6 +16,7 @@ from app.core.deps import get_db
 from app.core.security import hash_password
 from app.models.document import Document
 from app.models.member import Member
+from tests.conftest import grant_admin
 
 
 @pytest.fixture()
@@ -31,7 +32,7 @@ def api_client(session: Session) -> Generator[TestClient, None, None]:
 
 @pytest.fixture()
 def member(session: Session) -> Member:
-    """一个已启用的测试用户。"""
+    """一个已启用的测试用户（同时授予管理员资格，写操作需要）。"""
     user = Member(
         account="admin",
         real_name="管理员",
@@ -41,6 +42,7 @@ def member(session: Session) -> Member:
     session.add(user)
     session.commit()
     session.refresh(user)
+    grant_admin(session, "admin")
     return user
 
 
@@ -148,13 +150,23 @@ class TestGetTree:
     def test_space_not_found(self, login: TestClient) -> None:
         assert login.get("/api/spaces/missing/tree").status_code == 404
 
-    def test_guest_can_read_public_tree(self, login: TestClient) -> None:
+    def test_guest_requires_login(self, login: TestClient) -> None:
+        """默认要求登录：游客读取文档树返回 401。"""
+        create_space(login)
+        guest = TestClient(login.app)
+        response = guest.get("/api/spaces/api-docs/tree")
+        assert response.status_code == 401
+
+    def test_guest_can_read_public_tree(self, login: TestClient, allow_guest_read: None) -> None:
+        """关闭强制登录后，游客可读公开库的树。"""
         create_space(login)
         guest = TestClient(login.app)
         response = guest.get("/api/spaces/api-docs/tree")
         assert response.status_code == 200
 
-    def test_guest_denied_for_private_tree(self, login: TestClient) -> None:
+    def test_guest_denied_for_private_tree(
+        self, login: TestClient, allow_guest_read: None
+    ) -> None:
         create_space(
             login,
             space_name="私有库",
@@ -166,7 +178,9 @@ class TestGetTree:
         response = guest.get("/api/spaces/private-one/tree")
         assert response.status_code == 403
 
-    def test_guest_allowed_after_password(self, login: TestClient) -> None:
+    def test_guest_allowed_after_password(
+        self, login: TestClient, allow_guest_read: None
+    ) -> None:
         create_space(
             login,
             space_name="私有库",

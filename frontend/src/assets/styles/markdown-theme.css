@@ -1,0 +1,109 @@
+/**
+ * Markdown 正文主题。
+ *
+ * 主题以 class 形式挂在正文容器上（`.pd-md-body.pd-theme-*`），
+ * 每个主题覆盖一组 CSS 变量，正文里的元素统一消费这些变量。
+ *
+ * 为什么不用内联样式：暗色模式下 `[data-theme='dark']` 会覆盖根变量，
+ * 主题变量必须同属一套覆盖链，内联样式无法参与。
+ *
+ * 与站点亮暗模式的关系：站点暗色模式改的是「页面底色」，
+ * 文档主题改的是「正文排版配色」—— 两者正交，
+ * 因此暗色站点下用亮色文档主题仍可读（正文区域自带头色）。
+ *
+ * 选择器说明：这里的 class 写两遍（`.pd-md-body.pd-md-body`）是为了
+ * 提高特异性 —— `MarkdownViewer.vue` 里的 scoped 样式带有属性选择器，
+ * 单个 class 的全局规则与它同权重、且注入更晚，会被压过。
+ * 这里刻意把权重抬高一档，保证主题覆盖一定生效。
+ */
+
+/* 默认（明亮）：不覆盖任何变量，跟随站点主题走。 */
+.pd-md-body {
+  --pd-md-bg: transparent;
+  --pd-md-text: var(--pd-text);
+  --pd-md-code-bg: var(--pd-bg-code);
+  --pd-md-border: var(--pd-border);
+}
+
+/* 暗色文档主题：正文区自带头色，代码块用更深的底。 */
+.pd-md-body.pd-md-body.pd-theme-dark {
+  --pd-md-bg: #14161a;
+  --pd-md-text: #e6e8eb;
+  --pd-md-code-bg: #0f1114;
+  --pd-md-border: #2f3338;
+
+  background: var(--pd-md-bg);
+  color: var(--pd-md-text);
+  padding: 20px 22px;
+  border-radius: var(--pd-radius);
+  border: 1px solid var(--pd-md-border);
+}
+
+/* 灰色文档主题：低饱和、适合长文阅读。 */
+.pd-md-body.pd-md-body.pd-theme-gray {
+  --pd-md-bg: #f2f3f5;
+  --pd-md-text: #2b2f36;
+  --pd-md-code-bg: #e6e8eb;
+  --pd-md-border: #dcdfe4;
+
+  background: var(--pd-md-bg);
+  color: var(--pd-md-text);
+  padding: 20px 22px;
+  border-radius: var(--pd-radius);
+  border: 1px solid var(--pd-md-border);
+}
+
+/* 护眼主题：米黄底色，降低长时间阅读的视觉疲劳。 */
+.pd-md-body.pd-md-body.pd-theme-sepia {
+  --pd-md-bg: #f6f1e7;
+  --pd-md-text: #4a4234;
+  --pd-md-code-bg: #ece4d4;
+  --pd-md-border: #e0d6c2;
+
+  background: var(--pd-md-bg);
+  color: var(--pd-md-text);
+  padding: 20px 22px;
+  border-radius: var(--pd-radius);
+  border: 1px solid var(--pd-md-border);
+}
+
+/* 主题下的标题、代码块与表格边框跟随主题变量 */
+.pd-md-body.pd-md-body.pd-theme-dark h2,
+.pd-md-body.pd-md-body.pd-theme-gray h2,
+.pd-md-body.pd-md-body.pd-theme-sepia h2 {
+  border-bottom-color: var(--pd-md-border);
+}
+
+.pd-md-body.pd-md-body.pd-theme-dark code,
+.pd-md-body.pd-md-body.pd-theme-gray code,
+.pd-md-body.pd-md-body.pd-theme-sepia code {
+  background: var(--pd-md-code-bg);
+}
+
+.pd-md-body.pd-md-body.pd-theme-dark pre.per-doc-code,
+.pd-md-body.pd-md-body.pd-theme-gray pre.per-doc-code,
+.pd-md-body.pd-md-body.pd-theme-sepia pre.per-doc-code {
+  background: var(--pd-md-code-bg);
+  border-color: var(--pd-md-border);
+}
+
+.pd-md-body.pd-md-body.pd-theme-dark pre.per-doc-code code,
+.pd-md-body.pd-md-body.pd-theme-gray pre.per-doc-code code,
+.pd-md-body.pd-md-body.pd-theme-sepia pre.per-doc-code code {
+  color: var(--pd-md-text);
+}
+
+.pd-md-body.pd-md-body.pd-theme-dark th,
+.pd-md-body.pd-md-body.pd-theme-gray th,
+.pd-md-body.pd-md-body.pd-theme-sepia th {
+  background: var(--pd-md-code-bg);
+}
+
+.pd-md-body.pd-md-body.pd-theme-dark th,
+.pd-md-body.pd-md-body.pd-theme-dark td,
+.pd-md-body.pd-md-body.pd-theme-gray th,
+.pd-md-body.pd-md-body.pd-theme-gray td,
+.pd-md-body.pd-md-body.pd-theme-sepia th,
+.pd-md-body.pd-md-body.pd-theme-sepia td {
+  border-color: var(--pd-md-border);
+}

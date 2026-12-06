@@ -314,6 +314,8 @@ class TestNoStubImplementations:
                 assert name == "Any", f"base.py 不应包含具体实现类：{name}"
 
     def test_registry_starts_empty(self) -> None:
+        """注册表初始为空（``clear_all`` 后），插件由 ``register_all`` 显式注册。"""
+        registry.clear_all()
         assert registry.registry_snapshot() == {
             "parsers": [],
             "indexers": [],
@@ -324,11 +326,17 @@ class TestNoStubImplementations:
             "storages": [],
         }
 
-    def test_register_all_is_noop(self) -> None:
+    def test_register_all_registers_landed_plugins(self) -> None:
+        """B12 后落位的插槽是渲染器、本地存储后端与 PDF 导出器。"""
         from app.plugins import register_all
 
+        registry.clear_all()
         register_all()
-        assert registry.registry_snapshot()["renderers"] == []
+        snapshot = registry.registry_snapshot()
+        assert snapshot["renderers"] == ["markdown-it"]
+        assert snapshot["storages"] == ["local-fs"]
+        assert snapshot["exporters"] == ["pdf"]
+        assert snapshot["parsers"] == []
 
 
 class TestNoConcreteImports:

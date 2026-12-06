@@ -1,0 +1,65 @@
+/*
+ * 编辑页样式（EditorView.vue）。
+ *
+ * 单独成文件的原因：EditorView.vue 的模板 + 脚本已达 260 行，
+ * 再加样式会超过 300 行的上限（前端规则 §13）。
+ *
+ * 用 `<style scoped src="...">` 引入 —— 编译后仍带 scoped 属性选择器，
+ * 不会污染其他组件。
+ */
+
+.pd-editor-page {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--pd-bg);
+}
+
+.pd-editor-page-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.pd-editor-page-tree {
+  width: var(--pd-sidebar-width);
+  flex-shrink: 0;
+  border-right: 1px solid var(--pd-border);
+  background: var(--pd-bg-card);
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.pd-editor-page-editor {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pd-editor-page-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--pd-text-muted);
+  font-size: 14px;
+}
+
+/*
+ * 窄屏（F16）：
+ * - 树已改为抽屉，编辑区占满宽度；
+ * - 编辑器与预览改为「分时显示」而非并排 —— 并排会让两边都只有
+ *   半个屏宽，CodeMirror 的编辑体验与预览的可读性都不可接受。
+ */
+@media (max-width: 768px) {
+  .pd-editor-page-editor.is-hidden-mobile {
+    display: none;
+  }
+}
+
+/* 抽屉内的树：不需要固定宽度与边框 */
+.pd-editor-page-tree--drawer {
+  width: 100%;
+  padding: 8px;
+}

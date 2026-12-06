@@ -1,0 +1,48 @@
+# per_doc 运行时依赖（backend + agent 合并）
+#
+# ★ 单一虚拟环境：per_doc/.venv
+#   安装：.venv\Scripts\python -m pip install -r requirements.txt
+#   开发：.venv\Scripts\python -m pip install -r requirements-dev.txt
+#
+# ⚠️ 这里列的是**直接依赖**（不锁传递依赖版本）。
+#    需要完全可复现的环境时用 requirements.lock（由 pip freeze 生成）。
+
+# ---------- 公共（两侧都用） ----------
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.9
+pydantic-settings>=2.5
+httpx>=0.27
+
+# ---------- backend（文档管理服务，:8281） ----------
+sqlalchemy>=2.0
+alembic>=1.13
+argon2-cffi>=23.1
+itsdangerous>=2.2
+python-multipart>=0.0.9
+jieba>=0.42
+markdown-it-py>=3.0
+mdit-py-plugins>=0.4
+pypdf>=4.0
+weasyprint>=61.0
+xhtml2pdf>=0.2.16
+# 模型 API Key 的 Fernet 加解密（A13）
+cryptography>=42.0
+
+# ---------- agent（智能体服务，:8382） ----------
+pyyaml>=6.0
+langchain>=1.0
+langchain-core>=1.0
+langgraph>=1.0
+langchain-openai>=1.0
+# 会话持久化：LangGraph 的 SQLite checkpointer
+langgraph-checkpoint-sqlite>=2.0
+# 异步 checkpointer（AsyncSqliteSaver）必需的驱动 ——
+# 对话走的是 agent.astream(...)（异步路径），LangGraph 在该路径上调用
+# checkpointer.aget_tuple；同步的 SqliteSaver 会直接抛 NotImplementedError。
+aiosqlite>=0.20
+# 向量检索的矩阵运算（内存 numpy 索引；缺失时检索退回纯关键词路）
+numpy>=1.26
+# ---------- 可选（不进核心安装路径） ----------
+# fastembed>=0.4     本地嵌入提供方；默认走 OpenAI 兼容 API embeddings
+# aiosqlite>=0.20    LangGraph 的异步 checkpointer

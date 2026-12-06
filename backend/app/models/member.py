@@ -27,6 +27,8 @@ class Member(Base):
     email: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
     phone: Mapped[str | None] = mapped_column(String(255), nullable=True)
     avatar: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # 头像的物理相对路径；存储插件会随机化落盘名，无法从账号反推，故单独记录
+    avatar_path: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     # 0 启用 / 1 禁用
     status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     create_time: Mapped[datetime] = mapped_column(

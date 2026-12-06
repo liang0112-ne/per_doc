@@ -12,13 +12,16 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.router import api_router
-from app.core.config import settings
+from app.core.audit import AuditLoggingMiddleware
+from app.core.config import settings, warn_insecure_defaults
 from app.core.exceptions import AppError
 from app.core.logging import setup_logging
+from app.core.static_assets import seed_static_assets
 from app.plugins import register_all, registry
 
 logger = logging.getLogger(__name__)
@@ -27,6 +30,11 @@ setup_logging()
 
 # 插件注册是唯一入口，启动时统一执行（规则 §13.3）
 register_all()
+
+# 敏感配置的占位值检查（C-1 兜底）：密钥必须由部署方生成，代码无法代劳，
+# 但「忘记替换」必须主动暴露 —— 占位密钥会让会话令牌可被伪造。
+for message in warn_insecure_defaults():
+    logger.warning("配置不安全：%s", message)
 
 app = FastAPI(
     title=settings.site_name,
@@ -43,8 +51,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 操作日志中间件：写操作统一记入 md_logs
+app.add_middleware(AuditLoggingMiddleware)
+
 # 业务路由统一挂载（规则 §5：分组用 APIRouter，统一 include）
 app.include_router(api_router)
+
+# 站点静态资源（Logo、默认封面等）。
+# 配置项 logo / default_cover 指向 /static/images/*，没有这个挂载就会 404。
+# 目录不存在时创建空目录 —— StaticFiles 要求目录已存在，否则启动即报错。
+settings.ensure_runtime_dirs()
+seed_static_assets(settings.static_path)
+app.mount("/static", StaticFiles(directory=str(settings.static_path)), name="static")
 
 
 @app.exception_handler(AppError)

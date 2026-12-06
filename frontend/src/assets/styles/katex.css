@@ -1,0 +1,10 @@
+/**
+ * KaTeX 样式。
+ *
+ * KaTeX 的排版完全依赖它自带的 CSS（`.katex` / `.katex-display` 等
+ * 大量绝对定位与字体度量规则），不可裁剪，否则公式会错位。
+ *
+ * 与 highlight.css 同理：KaTeX 官方样式含硬编码色值，属外部资源。
+ */
+
+@import 'katex/dist/katex.min.css';

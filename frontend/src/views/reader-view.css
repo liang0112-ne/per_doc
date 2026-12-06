@@ -1,0 +1,63 @@
+/*
+ * 阅读页样式（ReaderView.vue）。
+ *
+ * 单独成文件的原因：ReaderView.vue 的脚本 + 模板已达 265 行，
+ * 再加样式会超过 300 行的上限（前端规则 §13）。
+ *
+ * 用 `<style scoped src="...">` 引入 —— 编译后仍带 scoped 属性选择器，
+ * 不会污染其他组件。
+ */
+
+.pd-reader {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--pd-bg);
+}
+
+.pd-reader-layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.pd-reader-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.pd-reader-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.pd-reader-toc {
+  width: 220px;
+  flex-shrink: 0;
+  padding: 24px 16px;
+  border-left: 1px solid var(--pd-border);
+  background: var(--pd-bg-card);
+  overflow-y: auto;
+}
+
+@media (max-width: 1024px) {
+  .pd-reader-toc {
+    display: none;
+  }
+}
+
+/*
+ * 窄屏：正文占满宽度。
+ * 左侧树已改为抽屉（见 MobileSidebarDrawer），此处只需保证
+ * 正文不因 min-width 而横向溢出。
+ */
+@media (max-width: 768px) {
+  .pd-reader-content {
+    overflow-y: auto;
+  }
+}

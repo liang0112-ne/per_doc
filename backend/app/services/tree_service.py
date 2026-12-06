@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 # 根节点的 parent_id 取值
 ROOT_PARENT_ID = 0
 
+# 文档库根节点的标识，建库时由 space_service 写入
+ROOT_DOCUMENT_IDENTIFY = "root"
+
 
 @dataclass
 class TreeNode:
@@ -294,6 +297,68 @@ def move_document(
         sibling.order_sort = index
 
     return document
+
+
+def resolve_root_parent_id(db: Session, space_id: int) -> int:
+    """取文档库的根节点 id。
+
+    根节点是建库时自动创建的（``identify`` 为 ``root``、``parent_id`` 为 0），
+    所有顶层文档都挂在它下面。找不到根节点时返回 0，由调用方按顶层处理。
+
+    Args:
+        db: 数据库会话。
+        space_id: 文档库 id。
+
+    Returns:
+        根节点 id；库内无根节点时返回 0。
+    """
+    root_id = db.scalar(
+        select(Document.document_id).where(
+            Document.space_id == space_id,
+            Document.identify == ROOT_DOCUMENT_IDENTIFY,
+        )
+    )
+    return int(root_id) if root_id is not None else ROOT_PARENT_ID
+
+
+def collect_descendant_ids(
+    db: Session,
+    space_id: int,
+    document_id: int,
+) -> list[int]:
+    """收集一个节点及其全部后代的 id。
+
+    算法：按 ``parent_id`` 逐层向下广度展开，每层用 ``in_`` 批量查询，
+    避免逐节点查询造成的 N+1。带已访问集合防止脏数据成环时死循环。
+
+    Args:
+        db: 数据库会话。
+        space_id: 文档库 id。
+        document_id: 起始节点 id。
+
+    Returns:
+        含起始节点在内的全部后代 id 列表。
+    """
+    collected = [document_id]
+    visited = {document_id}
+    frontier = [document_id]
+
+    while frontier:
+        stmt = select(Document.document_id).where(
+            Document.space_id == space_id,
+            Document.parent_id.in_(frontier),
+        )
+        children = [int(item) for item in db.scalars(stmt).all()]
+        next_frontier: list[int] = []
+        for child in children:
+            if child in visited:
+                continue
+            visited.add(child)
+            collected.append(child)
+            next_frontier.append(child)
+        frontier = next_frontier
+
+    return collected
 
 
 def _is_descendant(

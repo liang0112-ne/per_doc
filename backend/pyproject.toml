@@ -4,8 +4,38 @@ version = "0.1.0"
 description = "per_doc 轻量级文档管理与录入系统 —— 后端"
 requires-python = ">=3.12"
 
+# ★ 依赖清单的**权威来源是根目录的 requirements.txt** ——
+#   2026-12 起 backend 与 agent 共用一个虚拟环境（per_doc/.venv），
+#   依赖也合并成一份清单，避免「装了一边忘了另一边」。
+#
+#   本文件保留声明是为了让 `pip install -e backend/` 仍可用。
+#
+# ⚠️ **不要在这里加 langchain / langgraph**（规则 A2）：
+#   per_doc 后端不 import 智能体框架，文档服务不被智能体拖垮。
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.5",
+    "httpx>=0.27",
+    "argon2-cffi>=23.1",
+    "itsdangerous>=2.2",
+    "python-multipart>=0.0.9",
+    "jieba>=0.42",
+    "markdown-it-py>=3.0",
+    "mdit-py-plugins>=0.4",
+    "pypdf>=4.0",
+    "weasyprint>=61.0",
+    "xhtml2pdf>=0.2.16",
+    # 模型 API Key 的 Fernet 加解密（A13）
+    "cryptography>=42.0",
+]
+
 [tool.ruff]
 line-length = 100
+# ★ 与实际运行环境一致：根虚拟环境 .venv 是 Python 3.12
 target-version = "py312"
 src = ["app", "tests"]
 
@@ -18,11 +48,11 @@ ignore = [
     "B008",   # FastAPI Depends 必须在默认值中调用
     "B017",   # 测试中允许断言泛型异常
     "E501",   # 行宽由 ruff format 负责
-    "UP047",  # PEP 695 泛型语法需要 Python 3.12，本机为 3.10
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["ANN", "S101", "S106"]
+# 测试夹具里的占位密钥（服务间共享密钥、密码）不是真实凭据
+"tests/*" = ["ANN", "S101", "S105", "S106"]
 "app/migrations/versions/*" = ["E501", "I001"]
 
 [tool.ruff.lint.isort]

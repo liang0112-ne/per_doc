@@ -1,0 +1,73 @@
+/**
+ * 设计变量：颜色、间距、圆角、尺寸。
+ *
+ * 命名与取值与 prototype/assets/style.css 保持一致，保证实现与原型同源。
+ * 暗色模式通过 [data-theme="dark"] 覆盖同名变量。
+ */
+
+:root {
+  --pd-primary: #2f6feb;
+  --pd-primary-dark: #2559c4;
+  --pd-primary-light: #eaf1fe;
+
+  --pd-success: #2ea121;
+  --pd-danger: #d4380d;
+  --pd-warning: #d89614;
+
+  /* 语义色的浅底：用于标签、徽章的背景（审批卡片的「已批准」标记等）。
+     与 --pd-primary-light 同构：暗色模式下靠 alpha 叠加，不另配深色。 */
+  --pd-success-light: rgba(46, 161, 33, 0.12);
+  --pd-danger-light: rgba(212, 56, 13, 0.1);
+  --pd-warning-light: rgba(216, 150, 20, 0.12);
+
+  --pd-text: #1f2329;
+  --pd-text-secondary: #646a73;
+  --pd-text-muted: #8f959e;
+
+  --pd-border: #e5e6eb;
+  --pd-border-light: #f0f1f3;
+
+  --pd-bg: #f7f8fa;
+  --pd-bg-card: #ffffff;
+  --pd-bg-code: #f5f6f8;
+
+  --pd-radius: 6px;
+  --pd-radius-sm: 4px;
+
+  --pd-header-height: 56px;
+  --pd-sidebar-width: 280px;
+  --pd-content-max: 900px;
+
+  --pd-shadow-sm: 0 1px 3px rgba(31, 35, 41, 0.06);
+  --pd-shadow: 0 4px 12px rgba(31, 35, 41, 0.08);
+  --pd-shadow-lg: 0 12px 32px rgba(31, 35, 41, 0.12);
+
+  --pd-space-1: 8px;
+  --pd-space-2: 16px;
+  --pd-space-3: 24px;
+  --pd-space-4: 32px;
+
+  /* 响应式断点：与前端规则 §7.2 一致，供 CSS 与 JS 共用同一口径 */
+  --pd-breakpoint-mobile: 768px;
+  --pd-breakpoint-tablet: 1024px;
+  --pd-breakpoint-desktop: 1440px;
+}
+
+[data-theme='dark'] {
+  --pd-primary-light: rgba(47, 111, 235, 0.16);
+
+  --pd-text: #e6e8eb;
+  --pd-text-secondary: #a9aeb8;
+  --pd-text-muted: #7d838e;
+
+  --pd-border: #2f3338;
+  --pd-border-light: #26292e;
+
+  --pd-bg: #17191c;
+  --pd-bg-card: #1e2126;
+  --pd-bg-code: #14161a;
+
+  --pd-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --pd-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --pd-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
+}

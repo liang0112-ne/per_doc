@@ -1,0 +1,134 @@
+/**
+ * 全局基础样式：重置、排版基线、通用布局类。
+ *
+ * 组件级样式一律 scoped；此处只放跨组件复用的基础规则与工具类。
+ */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--pd-text);
+  background: var(--pd-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--pd-primary);
+  text-decoration: none;
+}
+
+code,
+pre {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+}
+
+/* 滚动条：与设计语言一致，细且低调 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--pd-border);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--pd-text-muted);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 通用布局类 ---------- */
+
+.pd-container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--pd-space-3) 20px;
+}
+
+/* ---------- 响应式（F16） ---------- */
+
+/*
+ * 容器在窄屏收窄内边距，避免正文被挤到贴边。
+ * 卡片栅格降为单列，让长标题有足够宽度。
+ */
+@media (max-width: 768px) {
+  .pd-container {
+    padding: var(--pd-space-2) 12px;
+  }
+
+  .pd-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .pd-card-head,
+  .pd-card-body {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
+
+/*
+ * 表格在窄屏横向滚动而非压缩列宽 ——
+ * 压缩会让中文列头挤成两行，可读性反而更差。
+ */
+@media (max-width: 768px) {
+  .pd-table-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+.pd-card {
+  background: var(--pd-bg-card);
+  border: 1px solid var(--pd-border);
+  border-radius: var(--pd-radius);
+  box-shadow: var(--pd-shadow-sm);
+}
+
+.pd-card-head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--pd-border-light);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.pd-card-body {
+  padding: 18px;
+}
+
+.pd-page-title {
+  font-size: 20px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.pd-page-desc {
+  font-size: 13px;
+  color: var(--pd-text-secondary);
+  margin-bottom: 20px;
+}
+
+.pd-grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}

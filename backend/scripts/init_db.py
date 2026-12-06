@@ -26,19 +26,10 @@ from sqlalchemy.orm import Session
 from app.core.config import BASE_DIR, settings
 from app.core.security import hash_password
 from app.db.session import SessionLocal
-from app.models import Member, Option
+from app.models import Member
+from app.services import option_service
 
 logger = logging.getLogger("scripts.init_db")
-
-# 默认系统配置项
-DEFAULT_OPTIONS: dict[str, str] = {
-    "site_name": settings.site_name,
-    "default_cover": settings.default_cover,
-    "allow_register": "true" if settings.allow_register else "false",
-    "max_upload_size": str(settings.max_upload_size),
-    "upload_extensions": ",".join(settings.upload_extensions),
-    "markdown_theme": "theme__light",
-}
 
 
 def run_migrations() -> None:
@@ -70,17 +61,19 @@ def create_admin(db: Session, account: str, password: str) -> Member:
     return member
 
 
-def init_options(db: Session) -> int:
-    """写入默认配置项，返回新增条数。"""
-    created = 0
-    for key, value in DEFAULT_OPTIONS.items():
-        if db.scalar(select(Option).where(Option.option_key == key)) is not None:
-            continue
-        db.add(Option(option_key=key, option_value=value))
-        created += 1
-    if created:
-        db.commit()
-    logger.info("默认配置项写入完成，新增 %s 条", created)
+def init_options(db: Session, admin_account: str) -> int:
+    """写入默认配置项，返回新增条数。
+
+    首个管理员账号会被写入 ``admin_accounts`` 白名单 —— 后台准入
+    靠该白名单而非「登录即可进后台」（per_doc 已裁剪角色矩阵）。
+    """
+    created = option_service.ensure_default_options(db)
+
+    # 管理员白名单：以逗号分隔追加，已有内容不覆盖
+    current = option_service.get_list(db, "admin_accounts")
+    if admin_account and admin_account.lower() not in {item.lower() for item in current}:
+        current.append(admin_account)
+        option_service.update_options(db, {"admin_accounts": ",".join(current)})
     return created
 
 
@@ -111,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
 
     with SessionLocal() as db:
         create_admin(db, args.admin, password)
-        init_options(db)
+        init_options(db, args.admin)
 
     if generated:
         logger.warning("随机生成的初始密码：%s（请立即登录并修改）", password)

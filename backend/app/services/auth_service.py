@@ -18,7 +18,6 @@ import logging
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.exceptions import AuthError, ConflictError, ValidationError
 from app.core.identity import validate_password_strength
 from app.core.security import (
@@ -29,6 +28,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.member import Member
+from app.services import option_service
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def register_member(
         ValidationError: 两次密码不一致或密码强度不足。
         ConflictError: 账号或邮箱已被占用。
     """
-    if not settings.allow_register:
+    if not option_service.is_register_allowed(db):
         raise ValidationError("站点当前未开放注册")
 
     if password != password_confirm:
@@ -118,6 +118,15 @@ def register_member(
         if existing_email is not None:
             raise ConflictError("该邮箱已被注册")
 
+    # 首个账号判定必须在插入**之前**做：插入后再数，
+    # 并发注册时双方都可能数到 2，导致谁都不是管理员。
+    #
+    # 本判定是**兜底**：管理员名单的正规来源是
+    # ``scripts/init_db --admin`` 初始化，或后台「设为管理员」按钮。
+    # 当部署方跳过 init_db 直接开放注册时，库里一个账号都没有，
+    # 若不兜底就会出现「谁都不是管理员、谁也进不了后台、谁也改不了内容」的死局。
+    is_first_account = _is_first_account(db)
+
     member = Member(
         account=account,
         real_name=real_name or account,
@@ -129,7 +138,21 @@ def register_member(
     db.commit()
     db.refresh(member)
     logger.info("新账号注册成功 (member_id=%s)", member.member_id)
+
+    if is_first_account:
+        option_service.update_options(db, {"admin_accounts": member.account})
+        logger.info("首个注册账号已自动加入管理员白名单 (account=%s)", member.account)
     return member
+
+
+def _is_first_account(db: Session) -> bool:
+    """库中是否还没有任何账号。
+
+    用计数而非「自增 id 是否为 1」判定 —— 迁移导入的存量数据会让 id 不连续，
+    用 id 判定会把「迁移后建的第一个账号」误判为首个账号。
+    """
+    existing = db.scalar(select(func.count(Member.member_id)))
+    return existing == 0
 
 
 def change_password(
@@ -168,6 +191,52 @@ def change_password(
     member.password = hash_password(new_password)
     db.commit()
     logger.info("用户 %s 修改了密码", member.account)
+
+
+def update_profile(
+    db: Session,
+    member: Member,
+    real_name: str | None,
+    email: str | None,
+    phone: str | None,
+) -> Member:
+    """更新当前登录用户的个人资料。
+
+    只开放昵称 / 邮箱 / 手机三项 —— 账号与状态属于管理字段，
+    用户不应自行修改（账号改了会导致历史数据的归属漂移）。
+
+    字段语义：传 ``None`` 表示「清空该字段」，不传（与传 ``None`` 相同）
+    也表示清空。因此调用方若要「保持原值」，需在 api 层先把当前值读出来传回。
+    邮箱唯一性在此校验 —— 数据库的唯一约束在并发下才报错，
+    用户体验上应在此处给出明确提示。
+
+    Args:
+        db: 数据库会话。
+        member: 当前用户。
+        real_name: 新昵称；``None`` 表示清空。
+        email: 新邮箱；``None`` 表示清空。
+        phone: 新手机号；``None`` 表示清空。
+
+    Returns:
+        更新后的用户记录。
+
+    Raises:
+        ConflictError: 邮箱已被其他账号占用。
+    """
+    if email:
+        existing = db.scalar(
+            select(Member).where(Member.email == email, Member.member_id != member.member_id)
+        )
+        if existing is not None:
+            raise ConflictError("该邮箱已被占用")
+
+    member.real_name = real_name or ""
+    member.email = email or None
+    member.phone = phone or None
+    db.commit()
+    db.refresh(member)
+    logger.info("用户 %s 更新了个人资料", member.account)
+    return member
 
 
 def touch_last_login(db: Session, member: Member) -> None:

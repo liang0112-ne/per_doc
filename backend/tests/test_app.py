@@ -77,11 +77,33 @@ class TestDeps:
 
     def test_read_session_with_valid_token(self) -> None:
         from app.core.security import sign_session
+        from app.core.session import current_instance_id
 
         class FakeRequest:
-            cookies = {"per_doc_session": sign_session({"member_id": 3})}
+            cookies = {
+                "per_doc_session": sign_session(
+                    {"member_id": 3, "instance_id": current_instance_id()}
+                )
+            }
 
         assert read_session(FakeRequest())["member_id"] == 3
+
+    def test_read_session_rejects_stale_instance(self) -> None:
+        """旧进程实例签发的会话按未登录处理。
+
+        这是「服务重启后必须重新登录」的落地点：签名本身仍然有效，
+        但它属于一个已经不存在的进程实例，不能继续代表登录态。
+        """
+        from app.core.security import sign_session
+
+        class FakeRequest:
+            cookies = {
+                "per_doc_session": sign_session(
+                    {"member_id": 3, "instance_id": "stale-instance-from-previous-run"}
+                )
+            }
+
+        assert read_session(FakeRequest()) == {}
 
     def test_read_csrf_token_from_header(self) -> None:
         class FakeRequest:

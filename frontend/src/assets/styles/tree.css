@@ -1,0 +1,176 @@
+/**
+ * 文档树样式（全局）。
+ *
+ * 为什么放全局而不是组件内 scoped：
+ * - 树节点是递归组件，样式规则（行高、内边距、层级缩进）在
+ *   `DocTree.vue` 与 `DocTreeNode.vue` 之间共用；
+ * - 递归组件的每一层都会生成一份 scoped 属性选择器，
+ *   规则重复且随层级加深而膨胀；
+ * - 这些类名全部带 `pd-tree-` 前缀，不会与组件库冲突。
+ *
+ * 配色一律走 CSS 变量（前端规则 §7.2），暗色模式自动适配。
+ */
+
+.pd-tree {
+  font-size: 13px;
+}
+
+.pd-tree-empty {
+  padding: 8px;
+}
+
+.pd-tree-list {
+  user-select: none;
+}
+
+.pd-tree-node {
+  user-select: none;
+}
+
+.pd-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--pd-radius-sm);
+  cursor: pointer;
+  color: var(--pd-text);
+  font-size: 13px;
+}
+
+.pd-tree-row:hover {
+  background: var(--pd-bg);
+}
+
+.pd-tree-row.is-active {
+  background: var(--pd-primary-light);
+  color: var(--pd-primary);
+  font-weight: 500;
+}
+
+.pd-tree-row.is-dragging {
+  opacity: 0.5;
+}
+
+.pd-tree-caret {
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--pd-text-muted);
+  font-size: 10px;
+  transition: transform 0.15s;
+  flex-shrink: 0;
+}
+
+.pd-tree-caret.is-open {
+  transform: rotate(90deg);
+}
+
+.pd-tree-caret.is-leaf {
+  visibility: hidden;
+}
+
+.pd-tree-icon {
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.pd-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 行内重命名输入框。
+ *
+ * 尺寸与节点名对齐（13px / 同一行高），否则切换时会看到节点行「跳一下」。
+ * 聚焦时用主色描边，与选中态区分开 —— 选中表示「看这篇」，
+ * 聚焦表示「正在改这篇的名字」。
+ */
+.pd-tree-rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.4;
+  color: var(--pd-text);
+  background: var(--pd-bg-card);
+  border: 1px solid var(--pd-primary);
+  border-radius: var(--pd-radius-sm);
+  outline: none;
+}
+
+/* 未保存标记：节点名前的小圆点（§5.4 A-3） */
+.pd-tree-dirty {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pd-warning);
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+/*
+ * 节点操作区（管理菜单按钮）。
+ *
+ * ★ 常驻显示，不做「悬停才浮现」：
+ * 移动端没有 hover，悬停式入口在触屏上等于不存在。
+ * 收起成一个「⋯」按钮后占用宽度很小，常驻也不会挤压节点名。
+ */
+.pd-tree-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+
+.pd-tree-row:hover .pd-tree-actions,
+.pd-tree-row.is-active .pd-tree-actions {
+  opacity: 1;
+}
+
+/* ---------- 拖拽落点提示 ---------- */
+
+.pd-tree-drop-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--pd-primary);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.pd-tree-drop-line.is-before {
+  top: -1px;
+}
+
+.pd-tree-drop-line.is-after {
+  bottom: -1px;
+}
+
+.pd-tree-drop-line.is-inside {
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  right: 4px;
+  height: auto;
+  background: transparent;
+  border: 1px solid var(--pd-primary);
+  border-radius: var(--pd-radius-sm);
+}
+
+/* ---------- 层级缩进 ---------- */
+
+.pd-tree-children {
+  padding-left: 16px;
+  border-left: 1px dashed var(--pd-border);
+  margin-left: 12px;
+}

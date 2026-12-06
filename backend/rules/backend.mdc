@@ -556,8 +556,8 @@ api → services → plugins(base + registry) → models
 | 智能体 | `DocumentAgent` | ⬜ 接口已预留 |
 | 工具 | `AgentTool` | ⬜ 接口已预留 |
 | 渲染器 | `MarkdownRenderer` | ✅ 基础实现（markdown-it） |
-| 导出器 | `DocumentExporter` | ✅ 基础实现（PDF） |
-| 存储后端 | `StorageBackend` | ✅ 基础实现（本地文件系统） |
+| 导出器 | `DocumentExporter` | ✅ 基础实现（xhtml2pdf → PDF） |
+| 存储后端 | `StorageBackend` | ✅ 本地文件系统实现 |
 
 > **禁止**为未实现的插件写空壳类。只留 Protocol + 注册表查询函数。
 

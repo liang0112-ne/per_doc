@@ -13,8 +13,12 @@ per_doc/
 │   └── frontend.mdc        Vue 3 / TS / Pinia / 插件插槽规范
 ├── backend/rules/          ← 后端规则
 │   └── backend.mdc         FastAPI / SQLAlchemy 2.0 / 插件插槽规范
-├── docs/
-│   └── ARCHITECTURE.md     ← 总体框架设计 + 模块进度总表（每完成模块回填）
+├── docs/                   ← 架构文档
+│   ├── README.md             文档导航（哪份文档回答什么问题）
+│   ├── ARCHITECTURE.md       架构总纲（模块进度总表，每完成模块回填）
+│   ├── modules/              模块档案（BACKEND / FRONTEND / CONTRACT / REFACTORING / AGENT）
+│   └── history/              归档原文（只读）
+├── agent/                  ← 独立智能体服务（独立进程 / 独立依赖）
 └── prototype/              ← HTML 原型（评审用）
 ```
 
@@ -41,6 +45,7 @@ frontend.mdc / backend.mdc
 | 模块化开发流程、自测要求 | `global.mdc` | §13、§14 |
 | 模块级自测方式（pytest / 浏览器实测） | `backend.mdc` / `frontend.mdc` | §11 |
 | 总体设计与进度追踪 | `docs/ARCHITECTURE.md` | §5、§6 |
+| 各模块的设计决策与遗留条目 | `docs/modules/*.md` | 各模块档案 |
 
 ## 说明
 

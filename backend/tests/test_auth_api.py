@@ -275,8 +275,70 @@ class TestChangePassword:
         assert response.status_code == 401
 
 
+class TestSessionInstance:
+    """会话实例标识 —— 「服务重启后必须重新登录」的落地点。"""
+
+    def test_session_survives_same_instance(
+        self, api_client: TestClient, member: Member
+    ) -> None:
+        """同一实例内登录态有效。"""
+        api_client.post(
+            "/api/auth/login",
+            json={"account": "admin", "password": "admin123"},
+        )
+        assert api_client.get("/api/auth/me").status_code == 200
+
+    def test_session_rejected_after_instance_change(
+        self,
+        api_client: TestClient,
+        member: Member,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """进程实例变化后，旧 Cookie 视为未登录。
+
+        模拟「服务重启」：配置项里的实例标识换了一个值，
+        浏览器里那个签名仍然有效的旧 Cookie 就不再代表登录态。
+        """
+        api_client.post(
+            "/api/auth/login",
+            json={"account": "admin", "password": "admin123"},
+        )
+        assert api_client.get("/api/auth/me").status_code == 200
+
+        # 换实例标识 = 服务重启
+        monkeypatch.setenv("PER_DOC_SESSION_INSTANCE_ID", "a-brand-new-instance")
+        get_settings.cache_clear()
+
+        assert api_client.get("/api/auth/me").status_code == 401
+
+    def test_login_again_after_instance_change(
+        self,
+        api_client: TestClient,
+        member: Member,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """实例变化后重新登录即可恢复，且新的会话绑定新实例。"""
+        api_client.post(
+            "/api/auth/login",
+            json={"account": "admin", "password": "admin123"},
+        )
+        monkeypatch.setenv("PER_DOC_SESSION_INSTANCE_ID", "a-brand-new-instance")
+        get_settings.cache_clear()
+
+        response = api_client.post(
+            "/api/auth/login",
+            json={"account": "admin", "password": "admin123"},
+        )
+        assert response.status_code == 200
+        assert api_client.get("/api/auth/me").status_code == 200
+
+
 class TestConfigIsolation:
     """配置读取回归。"""
 
     def test_allow_register_read_from_settings(self) -> None:
         assert isinstance(get_settings().allow_register, bool)
+
+    def test_require_login_defaults_to_true(self) -> None:
+        """默认要求登录（游客不能浏览公开库）。"""
+        assert get_settings().require_login is True
