@@ -24,12 +24,19 @@ import logging
 from sqlalchemy import Select, delete, func, select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, NotFoundError, PermissionError, ValidationError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    PermissionError,
+    ValidationError,
+)
 from app.core.security import hash_password, verify_password
+from app.models.attachment import Attachment
 from app.models.document import Document
 from app.models.member import Member
 from app.models.space import Space
 from app.schemas.space import SpaceCreate, SpaceUpdate
+from app.services import attachment_service, search_service
 from app.utils.identifier import generate_identify, suggest_identify
 
 logger = logging.getLogger(__name__)
@@ -82,7 +89,11 @@ def list_spaces(
     Returns:
         按 ``order_index`` 升序、主键降序排列的文档库列表。
     """
-    stmt: Select[tuple[Space]] = select(Space)
+    # ★ SQLAlchemy 2.1 起 ``Select`` 的类型参数是「行里的**实体**」，
+    #   不再是「元组」—— 写 ``Select[tuple[Space]]`` 会让 mypy 选错
+    #   ``db.scalars`` 的重载，推断出 ``ScalarResult[tuple[Space]]``，
+    #   于是 ``list(...all())`` 报「不是 Iterable[Space]」。
+    stmt: Select[Space] = select(Space)
 
     if member is None:
         granted = granted_space_ids or []
@@ -190,21 +201,23 @@ def update_space(
 
     只更新传入的字段；未传的字段保持原值。
 
+    权限口径：**管理员可改任意文档库**，与删除口径（后台删除不要求创建者）保持一致。
+    早期实现要求「必须是创建者」，导致管理员能删掉别人的库却改不了它的名字 ——
+    与 per_doc「管理员读写全部内容」的两级身份模型矛盾。
+    普通用户仍被接口层的 ``require_writer`` 拦在门外，这里不再重复判定。
+
     Args:
         db: 数据库会话。
         space: 目标文档库。
         payload: 更新参数。
-        operator: 操作者（须为文档库创建者）。
+        operator: 操作者。
 
     Returns:
         更新后的文档库。
 
     Raises:
-        PermissionError: 操作者不是创建者。
         ValidationError: 私有库缺少访问密码等。
     """
-    _require_owner(space, operator)
-
     if payload.is_private is not None:
         # 切到私有且尚未设置过密码时，必须同时提供访问密码
         if payload.is_private == 1 and not space.password and not payload.access_password:
@@ -233,7 +246,12 @@ def update_space(
     return space
 
 
-def delete_space(db: Session, space: Space, operator: Member) -> None:
+def delete_space(
+    db: Session,
+    space: Space,
+    operator: Member,
+    require_owner: bool = True,
+) -> None:
     """删除文档库及其全部文档。
 
     数据库层已配置 ``md_documents.space_id`` 不级联，因此这里显式
@@ -242,23 +260,39 @@ def delete_space(db: Session, space: Space, operator: Member) -> None:
     Args:
         db: 数据库会话。
         space: 目标文档库。
-        operator: 操作者（须为文档库创建者）。
+        operator: 操作者。
+        require_owner: 是否要求操作者是创建者。后台删除（B13）传 ``False``，
+            管理员可清理任何库；普通删除保持 ``True``。
 
     Raises:
         PermissionError: 操作者不是创建者。
     """
-    _require_owner(space, operator)
+    if require_owner:
+        _require_owner(space, operator)
 
     document_ids = list(
         db.scalars(select(Document.document_id).where(Document.space_id == space.space_id)).all()
     )
 
+    # 附件记录随文档 / 文档库删除级联清理，但物理文件不会自动消失，
+    # 需在删除前取出路径，待删除完成后清理磁盘文件
+    attachment_paths = attachment_service.list_attachment_paths_by_space_id(db, space.space_id)
+
     if document_ids:
         # 历史版本与附件已在表上配置 ondelete=CASCADE，随文档删除一并清理
         db.execute(delete(Document).where(Document.space_id == space.space_id))
+        # 全文索引是派生数据，需显式清理
+        search_service.remove_space(db, space.space_id)
+
+    # 库级附件（未挂到文档下）不受文档级联覆盖，需显式删除，
+    # 否则 md_attachments.space_id 的外键约束会让删库失败
+    db.execute(delete(Attachment).where(Attachment.space_id == space.space_id))
 
     db.delete(space)
     db.commit()
+
+    # 物理文件清理：记录已随级联删除，这里只清磁盘
+    attachment_service.purge_files(attachment_paths)
     logger.info("文档库删除成功 (space_id=%s, documents=%s)", space.space_id, len(document_ids))
 
 

@@ -1,0 +1,171 @@
+{
+  "version": "1.1.0",
+  "description": "RAG 检索质量标注集（文档级相关性）",
+  "notes": [
+    "这是**检索级**标注集 —— 测的是「相关文档能不能被检索捞上来、排得够靠前吗」。",
+    "与 `evals/kb_qa/dataset.json` 的分工：那个测**协议级**（引用编号是否越界），这个测**检索级**。",
+    "relevant_document_ids 是**相关文档 id** —— 检索命中其中任一即算相关。",
+    "为什么按**文档**标注而不是按切片：切片是索引策略的产物，改一次切片策略所有切片 id 全变，标注集就废了。",
+    "id 对应 `evals/rag/runner.py` 里 `CORPUS` 的文档 id。",
+    "**space_ids 一律留空**：这是 v1.1 的关键修正 —— v1.0 里每条用例都限定了单库，",
+    "  候选集只剩 1 篇文档，排序是平凡的（Recall@1 恒为 1，MRR 恒为 1），指标失去意义。",
+    "  现在所有文档互相竞争，指标才真的在测「排序对不对」。",
+    "标注原则：一条查询标 1~2 个相关文档。标太多等于没标（召回率会虚高）。"
+  ],
+  "cases": [
+    {
+      "id": "rag-01",
+      "query": "登录接口的超时时间是多少秒？",
+      "space_ids": [],
+      "relevant_document_ids": [1],
+      "note": "关键词精确命中 —— 查具体配置值"
+    },
+    {
+      "id": "rag-02",
+      "query": "怎么重置用户密码？",
+      "space_ids": [],
+      "relevant_document_ids": [2],
+      "note": "口语化问法 —— 测同义改写"
+    },
+    {
+      "id": "rag-03",
+      "query": "数据库连接串配置在哪？",
+      "space_ids": [],
+      "relevant_document_ids": [3],
+      "note": "换个说法问同一件事 —— 测语义召回"
+    },
+    {
+      "id": "rag-04",
+      "query": "部署之前要准备哪些依赖？",
+      "space_ids": [],
+      "relevant_document_ids": [3],
+      "note": "问的是清单 —— 命中具体章节"
+    },
+    {
+      "id": "rag-05",
+      "query": "REDIS_URL 是什么？",
+      "space_ids": [],
+      "relevant_document_ids": [3, 5],
+      "note": "**多相关文档** —— 两个库都有 Redis 说明，命中任一都算"
+    },
+    {
+      "id": "rag-06",
+      "query": "怎么备份数据库？",
+      "space_ids": [],
+      "relevant_document_ids": [4],
+      "note": "运维操作类问题"
+    },
+    {
+      "id": "rag-07",
+      "query": "接口返回 401 是什么意思？",
+      "space_ids": [],
+      "relevant_document_ids": [1],
+      "note": "错误码查询 —— 测术语匹配"
+    },
+    {
+      "id": "rag-08",
+      "query": "如何修改绑定的邮箱？",
+      "space_ids": [],
+      "relevant_document_ids": [2],
+      "note": "与 rag-02 同文档不同问题 —— 测同文档多切片"
+    },
+    {
+      "id": "rag-09",
+      "query": "限流是怎么配的？",
+      "space_ids": [],
+      "relevant_document_ids": [1],
+      "note": "「配」字的模糊匹配 —— 测分词"
+    },
+    {
+      "id": "rag-10",
+      "query": "CI 流水线跑在什么系统上？",
+      "space_ids": [],
+      "relevant_document_ids": [5],
+      "note": "缩写词 —— 测向量路的价值"
+    },
+    {
+      "id": "rag-11",
+      "query": "监控告警配了哪些渠道？",
+      "space_ids": [],
+      "relevant_document_ids": [4, 5],
+      "note": "**跨文档** —— 运维手册与研发流程都写了告警渠道"
+    },
+    {
+      "id": "rag-12",
+      "query": "密码策略要求多少位？",
+      "space_ids": [],
+      "relevant_document_ids": [2],
+      "note": "数值型答案"
+    },
+    {
+      "id": "rag-13",
+      "query": "文件上传有大小限制吗？",
+      "space_ids": [],
+      "relevant_document_ids": [1],
+      "note": "带「吗」的疑问句式"
+    },
+    {
+      "id": "rag-14",
+      "query": "docker compose 怎么起服务？",
+      "space_ids": [],
+      "relevant_document_ids": [3],
+      "note": "含英文命令 —— 测中英混合"
+    },
+    {
+      "id": "rag-15",
+      "query": "怎么扩容？",
+      "space_ids": [],
+      "relevant_document_ids": [3, 4],
+      "note": "**极短查询** —— 部署指南与运维手册都写了扩容"
+    },
+    {
+      "id": "rag-16",
+      "query": "TLS 证书怎么续期？",
+      "space_ids": [],
+      "relevant_document_ids": [4],
+      "note": "英文缩写 + 中文"
+    },
+    {
+      "id": "rag-17",
+      "query": "接口的分页参数叫什么？",
+      "space_ids": [],
+      "relevant_document_ids": [1],
+      "note": "参数名查询"
+    },
+    {
+      "id": "rag-18",
+      "query": "怎么写一个新接口？",
+      "space_ids": [],
+      "relevant_document_ids": [1],
+      "note": "开发流程类 —— 应命中接口规范文档"
+    },
+    {
+      "id": "rag-19",
+      "query": "release 分支的发布流程",
+      "space_ids": [],
+      "relevant_document_ids": [5],
+      "note": "流程类问题"
+    },
+    {
+      "id": "rag-20",
+      "query": "缓存策略是哪种？",
+      "space_ids": [],
+      "relevant_document_ids": [3, 5],
+      "note": "部署指南写了缓存策略，研发流程写了 CI 缓存 —— 命中任一都算"
+    },
+    {
+      "id": "rag-21",
+      "query": "主库扩容要停机吗？",
+      "space_ids": [],
+      "relevant_document_ids": [4],
+      "note": "**干扰项** —— 部署指南也写了「扩容」，考验是否排对"
+    },
+    {
+      "id": "rag-22",
+      "query": "灰度发布什么时候进行？",
+      "space_ids": [],
+      "relevant_document_ids": [5],
+      "note": "干扰项 —— 别的文档没有「灰度」"
+    }
+  ]
+}

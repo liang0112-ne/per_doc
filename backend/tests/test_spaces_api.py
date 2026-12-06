@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.models.member import Member
+from tests.conftest import grant_admin
 
 
 @pytest.fixture()
@@ -29,7 +30,7 @@ def api_client(session: Session) -> Generator[TestClient, None, None]:
 
 @pytest.fixture()
 def member(session: Session) -> Member:
-    """一个已启用的测试用户。"""
+    """一个已启用的测试用户（同时授予管理员资格，写操作需要）。"""
     user = Member(
         account="admin",
         real_name="管理员",
@@ -39,6 +40,7 @@ def member(session: Session) -> Member:
     session.add(user)
     session.commit()
     session.refresh(user)
+    grant_admin(session, "admin")
     return user
 
 
@@ -86,13 +88,18 @@ class TestCreateSpace:
         assert data["is_owner"] is True
 
     def test_create_requires_login(self, api_client: TestClient) -> None:
+        """未登录时建库被拒。
+
+        写操作依赖 ``require_writer``，未登录先触发 ``current_user`` 的
+        未认证判定，故返回 401（已登录但非管理员才返回 403）。
+        """
         token = csrf_of(api_client)
         response = api_client.post(
             "/api/spaces",
             json={"space_name": "接口文档", "identify": "api-docs"},
             headers={"X-CSRF-Token": token},
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_create_requires_csrf(self, api_client: TestClient, member: Member) -> None:
         api_client.post(
@@ -163,7 +170,17 @@ class TestListSpaces:
         assert data["items"][0]["identify"] == "api-docs"
         assert data["items"][0]["is_owner"] is True
 
-    def test_list_as_guest_sees_public_only(self, login: TestClient) -> None:
+    def test_list_as_guest_requires_login(self, login: TestClient) -> None:
+        """默认要求登录：游客看不到任何文档库。"""
+        create_space(login)
+        guest = TestClient(login.app)
+        response = guest.get("/api/spaces")
+        assert response.status_code == 401
+
+    def test_list_as_guest_sees_public_only(
+        self, login: TestClient, allow_guest_read: None
+    ) -> None:
+        """关闭强制登录后，游客只看到公开库。"""
         create_space(login)
         create_space(
             login,
@@ -211,6 +228,7 @@ class TestGetSpace:
         assert response.status_code == 404
 
     def test_get_private_denied_for_guest(self, login: TestClient) -> None:
+        """默认要求登录：游客访问私有库返回 401。"""
         create_space(
             login,
             space_name="私有库",
@@ -220,7 +238,7 @@ class TestGetSpace:
         )
         guest = TestClient(login.app)
         response = guest.get("/api/spaces/private-one")
-        assert response.status_code == 403
+        assert response.status_code == 401
 
 
 class TestUpdateSpace:
@@ -237,12 +255,13 @@ class TestUpdateSpace:
         assert response.json()["space_name"] == "新名称"
 
     def test_update_requires_login(self, api_client: TestClient) -> None:
+        """未登录时改库被拒（401：未认证）。"""
         response = api_client.put(
             "/api/spaces/api-docs",
             json={"space_name": "新名称"},
             headers={"X-CSRF-Token": csrf_of(api_client)},
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_update_not_found(self, login: TestClient) -> None:
         response = login.put(
@@ -275,11 +294,12 @@ class TestDeleteSpace:
         assert login.get("/api/spaces/api-docs").status_code == 404
 
     def test_delete_requires_login(self, api_client: TestClient) -> None:
+        """未登录时删库被拒（401：未认证）。"""
         response = api_client.delete(
             "/api/spaces/api-docs",
             headers={"X-CSRF-Token": csrf_of(api_client)},
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_delete_not_found(self, login: TestClient) -> None:
         response = login.delete(
@@ -305,6 +325,7 @@ class TestAccessControl:
         assert data["granted"] is False
 
     def test_submit_correct_password(self, login: TestClient) -> None:
+        """访问密码本身仍是公开接口，但授权后仍需登录才能读取内容。"""
         create_space(
             login,
             space_name="私有库",
@@ -319,8 +340,8 @@ class TestAccessControl:
         )
         assert response.status_code == 200
         assert response.json()["granted"] is True
-        # 授权后应能读取详情
-        assert guest.get("/api/spaces/private-one").status_code == 200
+        # 授权 Cookie 只解除「私有库」的额外限制，不替代登录
+        assert guest.get("/api/spaces/private-one").status_code == 401
 
     def test_submit_wrong_password(self, login: TestClient) -> None:
         create_space(
@@ -337,7 +358,10 @@ class TestAccessControl:
         )
         assert response.status_code == 403
 
-    def test_granted_private_appears_in_list(self, login: TestClient) -> None:
+    def test_granted_private_appears_in_list(
+        self, login: TestClient, allow_guest_read: None
+    ) -> None:
+        """关闭强制登录时，授权后的私有库才会出现在游客列表里。"""
         create_space(
             login,
             space_name="私有库",

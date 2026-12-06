@@ -1,33 +1,149 @@
+# ============================================================
+# per_doc —— Git 忽略规则
+#
+# 原则：仓库只放「可复现的源码 + 声明性配置」。
+#       凡是需要「在一台新机器上重新生成」的东西，一律不进仓库。
+#       （虚拟环境、依赖目录、运行时数据、密钥、日志、构建产物）
+#
+# 校验方式：git status --ignored --short
+#           若看到 data/ .venv/ node_modules/ 等出现在 !! 列表，即为生效。
+# ============================================================
+
+
+# ------------------------------------------------------------
 # Python
+# ------------------------------------------------------------
 __pycache__/
 *.py[cod]
+*$py.class
+*.so
+
+# 虚拟环境（根目录 .venv 是后端与智能体服务共用环境）
 .venv/
 venv/
+env/
+ENV/
+
+# 打包与缓存
+*.egg-info/
+*.egg
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
+
+# 工具缓存
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
-.coverage
-htmlcov/
+.cache/
+.tox/
+.nox/
 
-# 环境与数据
+# 测试与覆盖率产物
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+junit.xml
+*.cover
+
+# ------------------------------------------------------------
+# 密钥与本地配置（含明文凭据，绝不入库）
+# ------------------------------------------------------------
+# .env 及其变体（.env / .env.local / backend/.env …）
 .env
+.env.*
+!.env.example
+!.env.*.example
+# 前端开发期默认值（只含公开的 VITE_ 变量，无凭据）—— 保留入库
+!frontend/.env.development
+
+# 私钥与证书
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# ------------------------------------------------------------
+# 运行时数据（数据库、附件、静态资源）
+# ------------------------------------------------------------
+# data/ 是运行期目录：SQLite 库、上传附件、站点静态资源
+# 其中站点 Logo / 默认封面在 backend/app/static/ 随代码分发，
+# 启动时由 seed_static_assets 播种到 data/static（不覆盖已存在文件）。
 data/
+backend/data/
+agent/data/
+
+# 数据库文件（含 WAL / SHM 副产物）
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sql
+
+# 上传目录
 uploads/
+*.uploads/
 
-# Node
+# ------------------------------------------------------------
+# 运行日志与进程标识
+# ------------------------------------------------------------
+logs/
+*.log
+.run/
+*.pid
+*.pid.lock
+
+# ------------------------------------------------------------
+# Node / 前端
+# ------------------------------------------------------------
 node_modules/
-dist/
+frontend/node_modules/
 .vite/
+.vite-temp/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.output/
+*.tsbuildinfo
+.npm/
+
+# 本地覆盖配置（Vite / 工具链）
 *.local
+frontend/.env.local
+frontend/.env.*.local
 
-# 编辑器 / IDE
-.idea/
+# ------------------------------------------------------------
+# 编辑器与操作系统
+# ------------------------------------------------------------
 .vscode/
+!.vscode/extensions.json
+.idea/
 *.swp
-
-# 系统
+*.swo
+*~
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db
+desktop.ini
+
+# ------------------------------------------------------------
+# 迁移与运维脚本的临时产物
+# ------------------------------------------------------------
+report.json
+*_report.json
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.patch

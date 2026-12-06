@@ -53,6 +53,8 @@ def test_upgrade_head_creates_all_tables(alembic_config: Config) -> None:
         "md_attachments",
         "md_options",
         "md_logs",
+        # M1：智能体配置档案表
+        "md_agent_settings",
     }
     assert expected.issubset(tables)
     assert "alembic_version" in tables
@@ -112,6 +114,55 @@ def test_version_table_records_head(alembic_config: Config) -> None:
     try:
         with engine.connect() as conn:
             version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-        assert version == "0001"
+        # head 版本号从迁移脚本推导，避免每加一个迁移就要改这里的常量
+        assert version == _head_revision(alembic_config)
     finally:
         engine.dispose()
+
+
+def _head_revision(alembic_config: Config) -> str:
+    """推导当前 head 版本号（Alembic 脚本目录里的唯一 head）。"""
+    from alembic.script import ScriptDirectory
+
+    scripts = ScriptDirectory.from_config(alembic_config)
+    return scripts.get_current_head() or ""
+
+
+def test_fts_table_created(alembic_config: Config) -> None:
+    """B10：升级到 head 后应存在 FTS5 索引表。"""
+    command.upgrade(alembic_config, "head")
+    tables = _table_names(alembic_config)
+    assert "md_documents_fts" in tables
+
+
+def test_fts_table_dropped_on_downgrade(alembic_config: Config) -> None:
+    """B10：回滚到 0001 时索引表应被删除。"""
+    command.upgrade(alembic_config, "head")
+    command.downgrade(alembic_config, "0001")
+    tables = _table_names(alembic_config)
+    assert "md_documents_fts" not in tables
+    assert "md_documents" in tables
+
+
+def test_agent_settings_table_dropped_on_downgrade(alembic_config: Config) -> None:
+    """M1：回滚到 0003 时智能体配置表应被删除。"""
+    command.upgrade(alembic_config, "head")
+    command.downgrade(alembic_config, "0003")
+    tables = _table_names(alembic_config)
+    assert "md_agent_settings" not in tables
+    assert "md_options" in tables
+
+
+def test_agent_skills_table_created(alembic_config: Config) -> None:
+    """M3.5：升级到 head 后应存在 Skill 表。"""
+    command.upgrade(alembic_config, "head")
+    assert "md_agent_skills" in _table_names(alembic_config)
+
+
+def test_agent_skills_table_dropped_on_downgrade(alembic_config: Config) -> None:
+    """M3.5：回滚到 0005 时 Skill 表应被删除。"""
+    command.upgrade(alembic_config, "head")
+    command.downgrade(alembic_config, "0005")
+    tables = _table_names(alembic_config)
+    assert "md_agent_skills" not in tables
+    assert "md_agent_settings" in tables

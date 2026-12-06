@@ -1,0 +1,101 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "per-doc-agent"
+version = "0.1.0"
+description = "per_doc 智能体服务：检索增强问答、工具调用、Skills 执行"
+readme = "README.md"
+requires-python = ">=3.12"
+
+# ★ 依赖清单的**权威来源是根目录的 requirements.txt** ——
+#   2026-12 起两侧共用一个虚拟环境（per_doc/.venv），
+#   依赖也合并成一份清单，避免「装了一边忘了另一边」。
+#
+#   本文件保留声明是为了让 `pip install -e agent/` 仍可用
+#   （开发者在只关心 agent 包时的一条捷径）。
+#
+# ★ langchain / langgraph 只进 agent 服务，不进 per_doc 后端镜像（规则 A2）。
+#   在**单环境**布局下这条规则靠「后端代码不 import 它们」来保证
+#   （见 backend/rules/backend.mdc 与 CI 的 import 扫描）。
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "httpx>=0.27",
+    "pyyaml>=6.0",  # SKILL.md 的 YAML frontmatter 解析
+    # ---- 智能体内核（LangGraph 图 + 中间件栈）----
+    "langchain>=1.0",
+    "langchain-core>=1.0",
+    "langgraph>=1.0",
+    "langchain-openai>=1.0",
+    # 会话持久化：SQLite checkpointer，HITL 恢复的基础
+    "langgraph-checkpoint-sqlite>=2.0",
+    # 向量检索的矩阵运算（内存 numpy 索引）
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# 本地嵌入提供方（默认走 OpenAI 兼容 API embeddings，免下载模型）
+retrieval = [
+    "fastembed>=0.4",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 100
+# ★ 与实际运行环境一致：根虚拟环境 .venv 是 Python 3.12
+#
+# **目标版本必须跟实际解释器一致** —— 否则 ruff 会把「3.12 独有语法」
+# 当成 3.10 不兼容，或反过来把 3.10+ 才有的写法改掉，
+# 让 linter 主动引入跑不了的代码。
+target-version = "py312"
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "ANN", "S"]
+ignore = [
+    "S101",  # 测试中允许 assert
+    "S106",  # 测试夹具中的占位密钥
+    "ANN401", # 允许 Any 参数
+    "B008",   # FastAPI Depends 必须在默认值中调用
+    "B017",   # 测试中允许断言泛型异常
+    "E501",   # 行宽由 ruff format 负责
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN", "S101", "S106"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+
+[tool.mypy]
+# 与实际运行环境一致：根虚拟环境 .venv 是 Python 3.12
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+mypy_path = "app"
+warn_unused_ignores = false
+ignore_missing_imports = true
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning"]

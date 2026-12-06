@@ -1,0 +1,39 @@
+/**
+ * 代码高亮主题（highlight.js）。
+ *
+ * 引入的是 highlight.js 自带的 `github` 主题，它内部用的是硬编码色值，
+ * 这与「禁止硬编码颜色」的前端规则冲突 —— 但该规则约束的是**我们写的**
+ * 样式代码；第三方主题文件属于外部资源，不做改写。
+ *
+ * 暗色适配（§6.5.11 遗留待办）：
+ * github 主题是**浅底深字**的，放到暗色站点 / 暗色文档主题里会刺眼。
+ * 这里用「反相 + 色相旋转」做近似反色 —— 纯 `invert(1)` 会把
+ * 蓝色关键字变成橙色，可读性反而下降；补一道 `hue-rotate(180deg)`
+ * 能把色相转回来，接近深色主题的观感。
+ *
+ * 反相只作用于**带 token 类的元素**（`span.hljs-*`）：
+ * - 这些元素只有前景色，没有背景色，反相不会破坏代码块底色；
+ * - 代码块的底色由 `--pd-bg-code` / `--pd-md-code-bg` 变量控制，
+ *   与站点亮暗模式联动，无需反相。
+ *
+ * 未被高亮的普通文本（不含 token span）用的是 `var(--pd-text)`，
+ * 在暗色下本身就是浅色，无需处理。
+ *
+ * 作用范围限定在 `.pd-md-body`（正文容器）内的代码块 ——
+ * 页面其它位置若也用 highlight.js（如未来的文档预览卡片），
+ * 需显式加上 `.pd-md-body` 才会被反色。
+ */
+
+@import 'highlight.js/styles/github.css';
+
+/* 站点暗色模式下的代码 token 反色适配 */
+[data-theme='dark'] .pd-md-body pre.per-doc-code span[class^='hljs-'],
+[data-theme='dark'] .pd-md-body pre.per-doc-code span[class*=' hljs-'] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* 暗色**文档主题**下同样需要反色（该主题自带深底） */
+.pd-md-body.pd-theme-dark pre.per-doc-code span[class^='hljs-'],
+.pd-md-body.pd-theme-dark pre.per-doc-code span[class*=' hljs-'] {
+  filter: invert(1) hue-rotate(180deg);
+}

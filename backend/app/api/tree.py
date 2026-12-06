@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.deps import current_user_optional, get_db
+from app.core.deps import get_db, require_login_if_configured
 from app.core.session import read_granted_space_ids
 from app.models.member import Member
 from app.schemas.tree import SpaceTreeOut, TreeNodeOut, TreeSpaceOut
@@ -35,11 +35,12 @@ def get_tree(
     key: str,
     request: Request,
     db: Session = Depends(get_db),
-    member: Member | None = Depends(current_user_optional),
+    member: Member | None = Depends(require_login_if_configured),
 ) -> SpaceTreeOut:
     """读取文档库的文档树。
 
-    读取权限与文档库一致：公开库任何人可读，私有库需登录或已提交访问密码。
+    读取权限与文档库一致：默认要求登录；关闭强制登录后，
+    公开库任何人可读，私有库需已提交访问密码。
     """
     space = space_service.require_space(db, key)
     granted = read_granted_space_ids(request.cookies.get(settings.access_cookie_name))

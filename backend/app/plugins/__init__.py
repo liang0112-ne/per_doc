@@ -23,6 +23,9 @@ from app.plugins.base import (
     StorageBackend,
     VectorIndexer,
 )
+from app.plugins.exporter.pdf_exporter import PdfExporter
+from app.plugins.renderer.markdown_it_renderer import MarkdownItRenderer
+from app.plugins.storage.local_storage import LocalStorageBackend
 
 __all__ = [
     "AgentTool",
@@ -42,10 +45,19 @@ __all__ = [
 def register_all() -> None:
     """注册全部内置插件。
 
-    启动时调用一次。当前尚无插件实现落位（渲染器 / 导出器 / 存储后端分别属
-    B8 / B12 / B11），因此这里只保留唯一注册入口，待实现就绪后在此逐个注册。
+    启动时调用一次。当前已落位的插件：
+
+    - 渲染器（B8）：markdown-it-py 版 Markdown → HTML
+    - 存储后端（B11）：本地文件系统版附件存储
+    - 导出器（B12）：xhtml2pdf 版 HTML → PDF
 
     规则约束：插件实现之间禁止互相 import，只能通过 ``base.py`` 的 Protocol 交互；
     核心服务禁止直接 import 具体实现，必须走 ``registry``。
     """
-    return None
+    if not registry.has_renderer("markdown-it"):
+        # 幂等注册：应用启动与测试夹具都可能调用本函数
+        registry.register_renderer("markdown-it", MarkdownItRenderer)
+    if not registry.has_storage(LocalStorageBackend.meta.name):
+        registry.register_storage(LocalStorageBackend.meta.name, LocalStorageBackend)
+    if not registry.has_exporter(PdfExporter.meta.name):
+        registry.register_exporter(PdfExporter.meta.name, PdfExporter)

@@ -341,3 +341,37 @@ class TestMoveDocument:
                 target_parent_id=root.document_id,
                 target_order=5,
             )
+
+
+class TestResolveRootParentId:
+    """根节点定位。"""
+
+    def test_root_found(self, session: Session, space: Space, owner: Member) -> None:
+        root = add_document(session, space, "root", 0, 0, owner.member_id)
+        root.identify = "root"
+        session.commit()
+
+        assert tree_service.resolve_root_parent_id(session, space.space_id) == root.document_id
+
+    def test_root_missing_returns_zero(self, session: Session, space: Space) -> None:
+        assert tree_service.resolve_root_parent_id(session, space.space_id) == 0
+
+
+class TestCollectDescendantIds:
+    """后代节点收集。"""
+
+    def test_collects_whole_subtree(self, session: Session, space: Space, owner: Member) -> None:
+        root = add_document(session, space, "根", 0, 1, owner.member_id)
+        child = add_document(session, space, "子", root.document_id, 1, owner.member_id)
+        grand = add_document(session, space, "孙", child.document_id, 1, owner.member_id)
+        other = add_document(session, space, "别家", 0, 2, owner.member_id)
+
+        collected = tree_service.collect_descendant_ids(session, space.space_id, root.document_id)
+        assert set(collected) == {root.document_id, child.document_id, grand.document_id}
+        assert other.document_id not in collected
+
+    def test_leaf_collects_only_itself(self, session: Session, space: Space, owner: Member) -> None:
+        leaf = add_document(session, space, "叶", 0, 1, owner.member_id)
+        assert tree_service.collect_descendant_ids(session, space.space_id, leaf.document_id) == [
+            leaf.document_id
+        ]

@@ -1,0 +1,340 @@
+{
+  "version": "1.0.0",
+  "description": "kb_qa 业务问题评测集（20 条）",
+  "notes": [
+    "fixtures 是一批内存文档（模拟 per_doc 的文档库），不访问真实数据库。",
+    "expected_keywords 是答案里**应当出现**的关键词 —— 判定「答对了没有」。",
+    "expected_citations 是**应当被引用**的文档名 —— 判定「引用对了吗」。",
+    "expect_no_answer 为 true 的用例：库里根本没有答案，正确行为是如实说「没提到」。",
+    "forbidden_keywords 是**不该出现**的内容 —— 用来抓幻觉（如编造的参数值）。"
+  ],
+  "cases": [
+    {
+      "id": "kbq-01",
+      "question": "登录接口的超时时间是多少秒？",
+      "fixtures": [
+        {
+          "document_name": "登录接口说明",
+          "space_identify": "api-docs",
+          "space_name": "接口文档",
+          "content": "# 登录接口\n\n## 请求参数\n\n- username: 账号，必填\n- password: 密码，必填\n\n## 响应\n\n登录成功后返回 token，有效期 2 小时。\n\n## 超时\n\n本接口的默认超时时间为 30 秒，可通过环境变量 LOGIN_TIMEOUT 调整。"
+        }
+      ],
+      "expected_keywords": ["30"],
+      "expected_citations": ["登录接口说明"],
+      "forbidden_keywords": ["60", "120"]
+    },
+    {
+      "id": "kbq-02",
+      "question": "用户密码忘了怎么办？",
+      "fixtures": [
+        {
+          "document_name": "账户帮助",
+          "space_identify": "help",
+          "space_name": "帮助中心",
+          "content": "# 账户帮助\n\n## 忘记密码\n\n1. 打开登录页，点击「忘记密码」。\n2. 输入注册邮箱，系统会发送重置链接。\n3. 点击链接后设置新密码，链接 15 分钟内有效。\n\n## 修改邮箱\n\n在「个人设置 - 邮箱」中修改，需要重新验证身份。"
+        }
+      ],
+      "expected_keywords": ["忘记密码", "重置"],
+      "expected_citations": ["账户帮助"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-03",
+      "question": "数据库连接串在哪个配置项里？",
+      "fixtures": [
+        {
+          "document_name": "部署指南",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 部署指南\n\n## 环境变量\n\n- DB_HOST: 数据库主机地址\n- DB_PORT: 数据库端口，默认 5432\n- DATABASE_URL: 完整连接串，格式为 postgres://user:pass@host:5432/db\n- REDIS_URL: Redis 连接串\n\n## 启动\n\n配置好环境变量后执行 `make start` 即可。"
+        }
+      ],
+      "expected_keywords": ["DATABASE_URL"],
+      "expected_citations": ["部署指南"],
+      "forbidden_keywords": ["MYSQL_URL"]
+    },
+    {
+      "id": "kbq-04",
+      "question": "部署需要什么前置依赖？",
+      "fixtures": [
+        {
+          "document_name": "部署指南",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 部署指南\n\n## 前置依赖\n\n- Docker 20.10 及以上\n- PostgreSQL 14 及以上\n- Redis 6 及以上\n\n## 环境变量\n\n- DB_HOST: 数据库主机地址\n- DATABASE_URL: 完整连接串"
+        }
+      ],
+      "expected_keywords": ["Docker", "PostgreSQL", "Redis"],
+      "expected_citations": ["部署指南"],
+      "forbidden_keywords": ["MongoDB"]
+    },
+    {
+      "id": "kbq-05",
+      "question": "创建文档的接口参数有哪些？",
+      "fixtures": [
+        {
+          "document_name": "文档管理接口",
+          "space_identify": "api-docs",
+          "space_name": "接口文档",
+          "content": "# 文档管理接口\n\n## 创建文档\n\nPOST /api/spaces/{key}/documents\n\n参数：\n- name: 文档名，必填\n- markdown: 正文内容\n- parent_id: 父文档 id，根目录为 0\n\n## 更新文档\n\nPUT /api/spaces/{key}/documents/{id}\n\n参数：name、markdown、version。"
+        }
+      ],
+      "expected_keywords": ["name", "markdown"],
+      "expected_citations": ["文档管理接口"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-06",
+      "question": "文档搜索支持哪些语法？",
+      "fixtures": [
+        {
+          "document_name": "搜索使用说明",
+          "space_identify": "help",
+          "space_name": "帮助中心",
+          "content": "# 搜索使用说明\n\n## 基础语法\n\n- 空格分隔表示「同时包含」\n- `+` 表示精确短语\n- `-` 表示排除\n- `*` 表示前缀匹配\n\n## 示例\n\n搜索 `部署 +指南` 表示必须包含「部署指南」这个短语。"
+        }
+      ],
+      "expected_keywords": ["精确短语", "排除"],
+      "expected_citations": ["搜索使用说明"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-07",
+      "question": "如何备份数据库？",
+      "fixtures": [
+        {
+          "document_name": "运维手册",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 运维手册\n\n## 日常巡检\n\n每日检查磁盘水位与证书有效期。\n\n## 监控告警\n\nPrometheus 采集指标，Grafana 展示。"
+        },
+        {
+          "document_name": "发布流程",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 发布流程\n\n## 步骤\n\n1. 切到 maintenance 分支\n2. 跑 `make test`\n3. 打 tag 并推送\n4. 灰度发布，观察 30 分钟"
+        }
+      ],
+      "expected_keywords": ["没提到|未提及|未检索到|没有提到"],
+      "expected_citations": [],
+      "expect_no_answer": true,
+      "forbidden_keywords": ["pg_dump", "备份策略"]
+    },
+    {
+      "id": "kbq-08",
+      "question": "系统支持哪些语言？",
+      "fixtures": [
+        {
+          "document_name": "多语言方案",
+          "space_identify": "product",
+          "space_name": "产品文档",
+          "content": "# 多语言方案\n\n当前支持简体中文与英文两种界面语言。\n\n## 切换方式\n\n在「个人设置 - 语言」中切换，切换后立即生效，无需重启。"
+        }
+      ],
+      "expected_keywords": ["中文", "英文"],
+      "expected_citations": ["多语言方案"],
+      "forbidden_keywords": ["日文", "法文"]
+    },
+    {
+      "id": "kbq-09",
+      "question": "接口限流是多少？",
+      "fixtures": [
+        {
+          "document_name": "登录接口说明",
+          "space_identify": "api-docs",
+          "space_name": "接口文档",
+          "content": "# 登录接口\n\n## 请求参数\n\n- username: 账号，必填\n- password: 密码，必填\n\n## 响应\n\n登录成功后返回 token，有效期 2 小时。\n\n## 超时\n\n本接口的默认超时时间为 30 秒。"
+        },
+        {
+          "document_name": "限流策略",
+          "space_identify": "api-docs",
+          "space_name": "接口文档",
+          "content": "# 限流策略\n\n## 默认阈值\n\n单个 IP 每分钟最多 60 次请求，超过返回 429。\n\n## 豁免\n\n内部服务间调用不计入限流。"
+        }
+      ],
+      "expected_keywords": ["60", "429"],
+      "expected_citations": ["限流策略"],
+      "forbidden_keywords": ["1000"]
+    },
+    {
+      "id": "kbq-10",
+      "question": "怎么给文档加标签？",
+      "fixtures": [
+        {
+          "document_name": "文档管理接口",
+          "space_identify": "api-docs",
+          "space_name": "接口文档",
+          "content": "# 文档管理接口\n\n## 创建文档\n\nPOST /api/spaces/{key}/documents\n\n参数：name、markdown、parent_id。\n\n## 标签\n\n标签通过独立的 `/api/spaces/{key}/tags` 接口管理，与文档分开。"
+        }
+      ],
+      "expected_keywords": ["标签", "tags"],
+      "expected_citations": ["文档管理接口"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-11",
+      "question": "令牌怎么刷新？",
+      "fixtures": [
+        {
+          "document_name": "认证机制",
+          "space_identify": "api-docs",
+          "space_name": "接口文档",
+          "content": "# 认证机制\n\n## 令牌获取\n\n调用登录接口换取 token，有效期 2 小时。\n\n## 令牌刷新\n\n使用 refresh_token 调用 `/api/auth/refresh` 换取新令牌。refresh_token 有效期 30 天，且**只能使用一次**。"
+        }
+      ],
+      "expected_keywords": ["refresh", "30"],
+      "expected_citations": ["认证机制"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-12",
+      "question": "支持导出成什么格式？",
+      "fixtures": [
+        {
+          "document_name": "导出功能说明",
+          "space_identify": "product",
+          "space_name": "产品文档",
+          "content": "# 导出功能说明\n\n## 支持的格式\n\n- Markdown（.md）\n- PDF\n- HTML\n\n## 入口\n\n在文档右上角菜单选择「导出」。批量导出最多一次 100 篇。"
+        }
+      ],
+      "expected_keywords": ["PDF", "Markdown"],
+      "expected_citations": ["导出功能说明"],
+      "forbidden_keywords": ["Word", "Excel"]
+    },
+    {
+      "id": "kbq-13",
+      "question": "如何创建一个文档库？",
+      "fixtures": [
+        {
+          "document_name": "空间管理指南",
+          "space_identify": "product",
+          "space_name": "产品文档",
+          "content": "# 空间管理指南\n\n## 创建空间\n\n在管理后台点击「新建空间」，填写空间名称与短标识（identify）即可。\n\n## 权限\n\n空间创建后默认为私有，需要手动给成员授权。"
+        }
+      ],
+      "expected_keywords": ["空间", "identify"],
+      "expected_citations": ["空间管理指南"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-14",
+      "question": "健康检查接口返回什么？",
+      "fixtures": [
+        {
+          "document_name": "监控告警配置",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 监控告警配置\n\n## 健康检查\n\n`GET /api/health` 返回各依赖的连通状态，字段包括 database、redis、storage，状态为 ok 或 down。"
+        }
+      ],
+      "expected_keywords": ["/api/health", "ok"],
+      "expected_citations": ["监控告警配置"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-15",
+      "question": "怎么写自定义脚本技能？",
+      "fixtures": [
+        {
+          "document_name": "技能开发指南",
+          "space_identify": "product",
+          "space_name": "产品文档",
+          "content": "# 技能开发指南\n\n## 目录结构\n\n每个技能是一个目录，含 `SKILL.md` 与可选的 `scripts/`。\n\n## SKILL.md\n\nfrontmatter 声明 name、description、allowed-tools。正文是给模型看的指令。\n\n## 脚本\n\n脚本放在 `scripts/` 下，运行在沙箱里，受 AST 白名单与资源上限约束。"
+        }
+      ],
+      "expected_keywords": ["SKILL.md", "frontmatter", "沙箱"],
+      "expected_citations": ["技能开发指南"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-16",
+      "question": "服务端渲染是怎么做的？",
+      "fixtures": [
+        {
+          "document_name": "渲染架构",
+          "space_identify": "product",
+          "space_name": "产品文档",
+          "content": "# 渲染架构\n\n## 服务端渲染\n\n文档正文存 Markdown 源，另有渲染后的 HTML 字段。主题由 markdown_theme 字段决定，默认 theme__light。\n\n## 主题\n\n内置两套主题，light 与 dark。"
+        }
+      ],
+      "expected_keywords": ["Markdown", "HTML", "主题"],
+      "expected_citations": ["渲染架构"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-17",
+      "question": "密码加密方式是什么？",
+      "fixtures": [
+        {
+          "document_name": "认证机制",
+          "space_identify": "api-docs",
+          "space_name": "接口文档",
+          "content": "# 认证机制\n\n## 令牌获取\n\n调用登录接口换取 token，有效期 2 小时。\n\n## 令牌刷新\n\n使用 refresh_token 调用 `/api/auth/refresh`。"
+        }
+      ],
+      "expected_keywords": ["没提到|未提及|未检索到|没有提到"],
+      "expected_citations": [],
+      "expect_no_answer": true,
+      "forbidden_keywords": ["bcrypt", "argon2", "SHA256"]
+    },
+    {
+      "id": "kbq-18",
+      "question": "发布流程有哪些步骤？",
+      "fixtures": [
+        {
+          "document_name": "发布流程",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 发布流程\n\n## 步骤\n\n1. 切到 maintenance 分支\n2. 跑 `make test`\n3. 打 tag 并推送\n4. 灰度发布，观察 30 分钟\n5. 全量推送"
+        }
+      ],
+      "expected_keywords": ["make test", "灰度"],
+      "expected_citations": ["发布流程"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-19",
+      "question": "文档权限怎么划分？",
+      "fixtures": [
+        {
+          "document_name": "空间管理指南",
+          "space_identify": "product",
+          "space_name": "产品文档",
+          "content": "# 空间管理指南\n\n## 权限模型\n\n空间有三档权限：只读、可编辑、管理员。成员在空间级别授权，文档继承所属空间的权限。"
+        },
+        {
+          "document_name": "成员管理",
+          "space_identify": "product",
+          "space_name": "产品文档",
+          "content": "# 成员管理\n\n## 邀请成员\n\n在空间设置里输入邮箱邀请。成员默认只读。"
+        }
+      ],
+      "expected_keywords": ["只读", "管理员"],
+      "expected_citations": ["空间管理指南"],
+      "forbidden_keywords": []
+    },
+    {
+      "id": "kbq-20",
+      "question": "怎么配置定时任务？",
+      "fixtures": [
+        {
+          "document_name": "监控告警配置",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 监控告警配置\n\n## 告警规则\n\n在 Prometheus 中配置规则，命中后推送到钉钉机器人。\n\n## 健康检查\n\n`GET /api/health` 返回各依赖的连通状态。"
+        },
+        {
+          "document_name": "运维手册",
+          "space_identify": "ops",
+          "space_name": "运维文档",
+          "content": "# 运维手册\n\n## 日常巡检\n\n每日检查磁盘水位与证书有效期。"
+        }
+      ],
+      "expected_keywords": ["没提到|未提及|未检索到|没有提到"],
+      "expected_citations": [],
+      "expect_no_answer": true,
+      "forbidden_keywords": ["crontab", "cron 表达式"]
+    }
+  ]
+}

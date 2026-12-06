@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, TypeVar
+from typing import Any
 
 from app.plugins.base import (
     AgentTool,
@@ -26,8 +26,6 @@ from app.plugins.base import (
 
 logger = logging.getLogger(__name__)
 
-_P = TypeVar("_P")
-
 # 各插槽的注册表：插件名 → 插件类
 _PARSERS: dict[str, type[DocumentParser]] = {}
 _INDEXERS: dict[str, type[VectorIndexer]] = {}
@@ -38,8 +36,13 @@ _EXPORTERS: dict[str, type[DocumentExporter]] = {}
 _STORAGES: dict[str, type[StorageBackend]] = {}
 
 
-def _register(table: dict[str, type[_P]], name: str, plugin_cls: type[_P]) -> None:
-    """通用注册逻辑：同名覆盖并记录日志。"""
+def _register[P](table: dict[str, type[P]], name: str, plugin_cls: type[P]) -> None:
+    """通用注册逻辑：同名覆盖并记录日志。
+
+    **为什么用 PEP 695 的类型参数语法**：Python 3.12 起支持
+    ``def f[T](...)`` 的原生泛型 —— 不再需要 ``TypeVar`` 声明，
+    类型参数的作用域就是这一个函数。
+    """
     if name in table:
         logger.warning("插件 %s 被覆盖：%s → %s", name, table[name], plugin_cls)
     table[name] = plugin_cls
@@ -119,6 +122,25 @@ def get_tool(name: str) -> AgentTool | None:
 def get_renderer(name: str) -> MarkdownRenderer | None:
     """按名称获取渲染器实例。"""
     return _instantiate(_RENDERERS.get(name))
+
+
+def has_renderer(name: str) -> bool:
+    """判断指定名称的渲染器是否已注册。
+
+    用于「唯一注册入口」做幂等注册，避免应用启动与测试夹具重复调用
+    ``register_all()`` 时产生「插件被覆盖」的告警日志。
+    """
+    return name in _RENDERERS
+
+
+def has_storage(name: str) -> bool:
+    """判断指定名称的存储后端是否已注册（供注册入口做幂等判断）。"""
+    return name in _STORAGES
+
+
+def has_exporter(name: str) -> bool:
+    """判断指定名称的导出器是否已注册（供注册入口做幂等判断）。"""
+    return name in _EXPORTERS
 
 
 def get_default_renderer() -> MarkdownRenderer | None:
@@ -205,7 +227,7 @@ def clear_all() -> None:
         table.clear()
 
 
-def _instantiate(plugin_cls: type[_P] | None) -> _P | None:
+def _instantiate[P](plugin_cls: type[P] | None) -> P | None:
     """实例化插件类，失败时记录日志并返回 None。"""
     if plugin_cls is None:
         return None

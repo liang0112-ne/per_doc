@@ -1,0 +1,33 @@
+/**
+ * HomeView 的样式。
+ *
+ * 从 `HomeView.vue` 抽出的原因（前端规则 §13）：
+ * 样式与页面逻辑无关，放在同一个文件里会让 `.vue` 文件逼近 300 行。
+ *
+ * 用 `<style scoped src="...">` 外链，`scoped` 依然生效。
+ */
+
+.pd-home {
+  min-height: 100vh;
+  background: var(--pd-bg);
+}
+
+.pd-home-container {
+  padding-top: var(--pd-space-3);
+}
+
+.pd-home-notice {
+  margin-bottom: var(--pd-space-2);
+}
+
+.pd-home-row {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+@media (max-width: 1024px) {
+  .pd-home-row {
+    flex-direction: column;
+  }
+}

@@ -209,12 +209,23 @@ class TestUpdateSpace:
         )
         assert updated.space_name == "新名称"
 
-    def test_update_by_non_owner_rejected(
+    def test_update_by_non_owner_allowed(
         self, session: Session, owner: Member, other: Member
     ) -> None:
+        """非创建者也能改库。
+
+        权限口径已与删除对齐：管理员可改任意文档库。
+        早期实现要求「必须是创建者」，导致管理员能删掉别人的库却改不了它的名字，
+        与 per_doc「管理员读写全部内容」的两级身份模型矛盾。
+
+        注意：service 层不再判定创建者，普通用户的拦截由接口层的
+        ``require_writer`` 依赖负责（管理员白名单）。
+        """
         space = space_service.create_space(session, make_payload(), owner)
-        with pytest.raises(PermissionError):
-            space_service.update_space(session, space, SpaceUpdate(space_name="劫持"), other)
+        updated = space_service.update_space(
+            session, space, SpaceUpdate(space_name="管理员改的名字"), other
+        )
+        assert updated.space_name == "管理员改的名字"
 
     def test_update_to_private_requires_password(self, session: Session, owner: Member) -> None:
         space = space_service.create_space(session, make_payload(), owner)

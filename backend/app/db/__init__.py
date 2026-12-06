@@ -7,6 +7,7 @@ from app.db.base import Base
 from app.db.session import (
     SessionLocal,
     build_engine,
+    create_all_for_test,
     get_engine,
     reset_engine,
     session_scope,
@@ -16,6 +17,7 @@ __all__ = [
     "Base",
     "SessionLocal",
     "build_engine",
+    "create_all_for_test",
     "get_engine",
     "reset_engine",
     "session_scope",

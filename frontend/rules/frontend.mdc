@@ -186,6 +186,53 @@ http.interceptors.response.use(
 
 需要跨刷新保留的（如主题、树展开状态）用 `pinia-plugin-persistedstate`，只持久化必要字段。
 
+### 5.4 ★ 禁止在模块顶层调用 `useXxxStore()`
+
+**这是导致整站白屏的高危写法，务必避免。**
+
+`main.ts` 的执行顺序是：
+
+```text
+import router from './router'   ← 模块在此刻求值（Pinia 尚未安装）
+app.use(pinia)                  ← Pinia 到这里才安装
+```
+
+若 `router/index.ts` 等**在 import 阶段被求值的模块**在顶层调用 `useAppStore()`，
+`getActivePinia()` 会抛：
+
+```text
+[🍍]: "getActivePinia()" was called but there was no active Pinia.
+```
+
+模块求值中断 → `main.ts` 的 import 链断裂 → `app.mount('#app')` 永不执行 → **整站白屏**，
+且控制台只在 `router/index.ts` 报一行错，排查成本高。
+
+**允许的写法**
+
+| 场景 | 写法 |
+|---|---|
+| 组件 `<script setup>` 内 | ✅ `const appStore = useAppStore()`（组件实例化时 Pinia 必然已安装） |
+| composable 函数体内 | ✅ `export function useXxx() { const s = useSpacesStore() }` |
+| store 的 action 内 | ✅ `useOtherStore().doSomething()` |
+| 模块顶层 | ❌ **禁止** |
+
+**顶层确实需要 store 时的正确做法** —— 导出「安装函数」，由 `main.ts` 在 `app.use(pinia)` 后调用：
+
+```ts
+// router/index.ts
+export function installSiteNameWatcher(): void {
+  const appStore = useAppStore()   // 此时 Pinia 已安装
+  watch(() => appStore.siteName, () => { /* ... */ })
+}
+
+// main.ts
+app.use(pinia)
+app.use(router)
+installSiteNameWatcher()   // ✅ 必须在 app.use(pinia) 之后
+```
+
+> 真实案例见 `docs/ARCHITECTURE.md` §6 R1.1。
+
 ---
 
 ## 6. 路由规范
@@ -257,7 +304,9 @@ http.interceptors.response.use(
 - 大列表用虚拟滚动（文档树节点多时）
 - 图片懒加载
 - 路由组件懒加载（见 §6）
-- 编辑器内容自动保存用 **500ms 防抖 + 30s 静默保存**，不要每次按键都发请求
+- 编辑器内容自动保存用 **1500ms 防抖 + 30s 静默保存**，不要每次按键都发请求
+- 自动保存走**轻量响应**（后端 `lite=true`），不回传正文与渲染 HTML —— 避免长文档每次自动保存都在主线程做全文 JSON 解析
+- 预览渲染加 **300ms 防抖**，不要跟着每次按键同步跑完整渲染管线
 - 树数据用 `computed` 派生，不要在 `watch` 里手动复制
 
 ---
@@ -443,3 +492,4 @@ import { allToolbars } from '@/plugins/registry'
 - ❌ 单文件超过 300 行而不拆分
 - ❌ 写完多个模块再统一测试
 - ❌ 模块完成后不回填 `docs/ARCHITECTURE.md`
+- ❌ **在模块顶层调用 `useXxxStore()`**（Pinia 未安装 → 整站白屏，见 §5.4）

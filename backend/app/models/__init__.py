@@ -5,7 +5,10 @@
 ``Base.metadata.create_all`` 收集元数据。
 """
 
-from app.db.base import Base, table_name
+from app.db.base import Base
+from app.models.agent_chunk import AgentChunk, AgentEmbedding
+from app.models.agent_setting import AgentSetting
+from app.models.agent_skill import AgentSkill
 from app.models.attachment import Attachment
 from app.models.document import Document
 from app.models.history import DocumentHistory
@@ -15,6 +18,10 @@ from app.models.option import Option
 from app.models.space import Space
 
 __all__ = [
+    "AgentChunk",
+    "AgentEmbedding",
+    "AgentSetting",
+    "AgentSkill",
     "Attachment",
     "Base",
     "Document",

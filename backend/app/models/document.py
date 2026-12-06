@@ -27,6 +27,10 @@ if TYPE_CHECKING:
     from app.models.history import DocumentHistory
     from app.models.space import Space
 
+# Member 在运行时导入：关系注解需要解析出目标类。
+# member.py 不引用 document.py，故无循环依赖。
+from app.models.member import Member
+
 
 class Document(Base):
     """文档节点，同时承载目录与正文两种角色。"""
@@ -72,3 +76,23 @@ class Document(Base):
         back_populates="document",
         cascade="all, delete-orphan",
     )
+    # 最后修改人；用 viewonly 避免 ORM 反向写入历史表的修改人
+    modifier: Mapped[Member | None] = relationship(
+        "Member",
+        primaryjoin="foreign(Document.modify_at) == Member.member_id",
+        viewonly=True,
+        lazy="selectin",
+        uselist=False,
+    )
+
+    @property
+    def modify_name(self) -> str | None:
+        """最后修改人的展示名。
+
+        优先取昵称；昵称为空时退回账号。修改人对应的用户若已被删除，
+        ``modifier`` 为 ``None`` —— 此时返回 ``None``，
+        前端据此显示「—」而不是「未知用户」。
+        """
+        if self.modifier is None:
+            return None
+        return self.modifier.real_name or self.modifier.account or None

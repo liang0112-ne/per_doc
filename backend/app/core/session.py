@@ -6,11 +6,14 @@
 
 会话负载格式::
 
-    {"member_id": int | None, "csrf_token": str, "login_at": int}
+    {"member_id": int | None, "csrf_token": str, "login_at": int, "instance_id": str}
+
+「服务重启后需重新登录」的实现见本模块底部的实例标识说明。
 """
 
 from __future__ import annotations
 
+import secrets
 import time
 from typing import Any
 
@@ -23,6 +26,30 @@ from app.core.security import sign_session
 MEMBER_ID_KEY = "member_id"
 CSRF_TOKEN_KEY = "csrf_token"  # noqa: S105 - 这是会话负载的键名，不是密码
 LOGIN_AT_KEY = "login_at"
+INSTANCE_ID_KEY = "instance_id"
+
+# 进程实例标识的兜底值：进程启动时随机生成一次，服务重启后即变化。
+#
+# 用途：让「服务重启前签发的会话」自动失效。浏览器里的旧 Cookie 在重启后
+# 依然存在且签名仍然有效 —— 若不校验实例 ID，用户重启一次服务就能免登录
+# 直接进入系统。校验不通过时按「未登录」处理，而不是报错（见 app.core.deps.read_session）。
+_FALLBACK_INSTANCE_ID = secrets.token_urlsafe(8)
+
+
+def current_instance_id() -> str:
+    """返回当前生效的会话实例标识。
+
+    优先取配置项 ``PER_DOC_SESSION_INSTANCE_ID``：由 ``start.sh`` 在每次启动时
+    注入一个新值，从而实现「每次启动都要重新登录」，同时让 uvicorn
+    ``--reload`` 因改代码重启子进程时保持登录态（子进程读到的是同一个配置值）。
+
+    未配置时退化为进程内随机值 —— 同样能保证重启后旧会话失效。
+
+    Returns:
+        本次进程（或本次启动批次）使用的实例标识。
+    """
+    configured = settings.session_instance_id
+    return configured or _FALLBACK_INSTANCE_ID
 
 
 def build_session_payload(member_id: int | None, csrf_token: str) -> dict[str, Any]:
@@ -39,7 +66,23 @@ def build_session_payload(member_id: int | None, csrf_token: str) -> dict[str, A
         MEMBER_ID_KEY: member_id,
         CSRF_TOKEN_KEY: csrf_token,
         LOGIN_AT_KEY: int(time.time()),
+        INSTANCE_ID_KEY: current_instance_id(),
     }
+
+
+def is_current_instance(payload: dict[str, Any]) -> bool:
+    """判断会话负载是否由当前进程实例签发。
+
+    负载中没有实例 ID 的旧会话（本次改动之前签发的）一律视为失效，
+    用户重新登录一次即可。
+
+    Args:
+        payload: 已解析的会话负载。
+
+    Returns:
+        属于当前实例返回 True。
+    """
+    return payload.get(INSTANCE_ID_KEY) == current_instance_id()
 
 
 def write_session_cookie(response: Response, payload: dict[str, Any], persistent: bool) -> None:

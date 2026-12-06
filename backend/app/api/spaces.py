@@ -21,7 +21,13 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.deps import current_user_optional, get_db, require_csrf
+from app.core.deps import (
+    current_user_optional,
+    get_db,
+    require_csrf,
+    require_login_if_configured,
+    require_writer,
+)
 from app.core.exceptions import PermissionError
 from app.core.session import read_granted_space_ids, write_access_cookie
 from app.models.member import Member
@@ -48,11 +54,12 @@ def list_spaces(
     group_name: str | None = None,
     keyword: str | None = None,
     db: Session = Depends(get_db),
-    member: Member | None = Depends(current_user_optional),
+    member: Member | None = Depends(require_login_if_configured),
 ) -> SpaceListOut:
     """文档库列表。
 
-    登录用户看到全部文档库；游客只看到公开库与已通过访问密码的私有库。
+    默认要求登录（``PER_DOC_REQUIRE_LOGIN``）；关闭该开关后，
+    登录用户看到全部文档库，游客只看到公开库与已通过访问密码的私有库。
     """
     granted = read_granted_space_ids(request.cookies.get(settings.access_cookie_name))
     spaces = space_service.list_spaces(
@@ -74,14 +81,16 @@ def list_spaces(
 def create_space(
     payload: SpaceCreate,
     db: Session = Depends(get_db),
-    member: Member = Depends(current_user_optional),
+    operator: Member = Depends(require_writer),
     _csrf: None = Depends(require_csrf),
 ) -> SpaceOut:
-    """创建文档库。"""
-    if member is None:
-        raise PermissionError("请先登录后再创建文档库")
-    space = space_service.create_space(db, payload, member)
-    return _to_out(space, member, db)
+    """创建文档库。
+
+    建库属于内容写操作，仅管理员可用 —— 否则普通用户建的库所有人可见，
+    等于绕过了管理员对内容的管理。
+    """
+    space = space_service.create_space(db, payload, operator)
+    return _to_out(space, operator, db)
 
 
 @router.get("/{key}", response_model=SpaceOut)
@@ -89,7 +98,7 @@ def get_space(
     key: str,
     request: Request,
     db: Session = Depends(get_db),
-    member: Member | None = Depends(current_user_optional),
+    member: Member | None = Depends(require_login_if_configured),
 ) -> SpaceOut:
     """文档库详情。"""
     space = space_service.require_space(db, key)
@@ -103,27 +112,25 @@ def update_space(
     key: str,
     payload: SpaceUpdate,
     db: Session = Depends(get_db),
-    member: Member | None = Depends(current_user_optional),
+    operator: Member = Depends(require_writer),
     _csrf: None = Depends(require_csrf),
 ) -> SpaceOut:
     """更新文档库。"""
     # 先校验登录态再查库，避免未登录者通过 404/403 的差异探测文档库是否存在
-    operator = _require_operator(member)
     space = space_service.require_space(db, key)
     updated = space_service.update_space(db, space, payload, operator)
-    return _to_out(updated, member, db)
+    return _to_out(updated, operator, db)
 
 
 @router.delete("/{key}", status_code=status.HTTP_200_OK)
 def delete_space(
     key: str,
     db: Session = Depends(get_db),
-    member: Member | None = Depends(current_user_optional),
+    operator: Member = Depends(require_writer),
     _csrf: None = Depends(require_csrf),
 ) -> dict[str, bool]:
     """删除文档库及其全部文档。"""
     # 先校验登录态再查库，避免未登录者通过 404/403 的差异探测文档库是否存在
-    operator = _require_operator(member)
     space = space_service.require_space(db, key)
     space_service.delete_space(db, space, operator)
     return {"success": True}
@@ -171,13 +178,6 @@ def submit_access(
         space_id=space.space_id,
         identify=space.identify,
     )
-
-
-def _require_operator(member: Member | None) -> Member:
-    """取出写操作的操作者；未登录时抛 ``PermissionError``。"""
-    if member is None:
-        raise PermissionError("请先登录后再操作文档库")
-    return member
 
 
 def _to_out(space: Space, member: Member | None, db: Session) -> SpaceOut:

@@ -1,0 +1,44 @@
+<h1 id="接口文档">接口文档</h1>
+<h2 id="用户登录">用户登录</h2>
+<p>POST <code>/api/auth/login</code></p>
+<h3 id="请求参数">请求参数</h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>类型</th>
+<th>必填</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>account</td>
+<td>string</td>
+<td>是</td>
+<td>账号</td>
+</tr>
+<tr>
+<td>password</td>
+<td>string</td>
+<td>是</td>
+<td>密码</td>
+</tr>
+</tbody>
+</table>
+<h3 id="响应示例">响应示例</h3>
+<pre class="per-doc-code"><code class="language-json"><span class="p">{</span>
+<span class="w">  </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"data"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"user"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"account"</span><span class="p">:</span><span class="w"> </span><span class="s2">"admin"</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span></code></pre>
+<h2 id="用户注册">用户注册</h2>
+<ul class="contains-task-list">
+<li class="task-list-item enabled"><input class="task-list-item-checkbox" checked="checked"  type="checkbox"> 支持账号注册</li>
+<li class="task-list-item enabled"><input class="task-list-item-checkbox"  type="checkbox"> 支持邮箱验证</li>
+</ul>
+<blockquote>
+<p>提示：注册接口需要先获取 CSRF Token。</p>
+</blockquote>
+<p>参见 <a href="#%E7%94%A8%E6%88%B7%E7%99%BB%E5%BD%95">用户登录</a> 与 <a href="https://example.com/quickstart">快速开始</a>。</p>

@@ -75,10 +75,68 @@ class PasswordChangeRequest(BaseModel):
     new_password_confirm: str = Field(min_length=8, max_length=64, description="确认新密码")
 
 
+class ProfileUpdateRequest(BaseModel):
+    """更新个人资料请求。
+
+    只开放昵称 / 邮箱 / 手机三项 —— 账号与状态属于管理字段，
+    用户不应自行修改（账号改了会导致历史数据的归属漂移）。
+    """
+
+    real_name: str | None = Field(default=None, max_length=255, description="昵称")
+    email: str | None = Field(default=None, max_length=100, description="邮箱")
+    phone: str | None = Field(default=None, max_length=255, description="手机号")
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, value: str | None) -> str | None:
+        """邮箱格式校验；未填时跳过。"""
+        if value is None or value == "":
+            return None
+        if not is_valid_email(value):
+            raise ValueError("邮箱格式不正确")
+        return value
+
+    @field_validator("real_name")
+    @classmethod
+    def _strip_real_name(cls, value: str | None) -> str | None:
+        """昵称去除首尾空白；全空白视为未填写。"""
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, value: str | None) -> str | None:
+        """手机号只做「数字与常见分隔符」的宽松校验。
+
+        不强绑定区号格式：各地区号码规则差异大，
+        过度严格的正则会把合法号码挡在门外。长度上限由 Field 约束。
+        """
+        if value is None or value == "":
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if not all(char.isdigit() or char in "+-() 　" for char in stripped):
+            raise ValueError("手机号格式不正确")
+        return stripped
+
+
+class AvatarResponse(BaseModel):
+    """头像上传响应体。"""
+
+    avatar: str = Field(description="头像可访问地址")
+
+
 class MemberOut(BaseModel):
     """用户信息响应体。
 
     只暴露展示所需字段，不含密码哈希等敏感信息。
+
+    ``is_admin`` 是**计算字段**，不从 ORM 属性直接映射 ——
+    管理员白名单存在 ``md_options.admin_accounts``（逗号分隔的账号列表），
+    不是用户表的一列。需要由调用方按当前白名单回填。
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -92,6 +150,7 @@ class MemberOut(BaseModel):
     status: int
     create_time: datetime
     last_login_time: datetime | None
+    is_admin: bool = Field(default=False, description="是否在管理员白名单中")
 
 
 class LoginResponse(BaseModel):

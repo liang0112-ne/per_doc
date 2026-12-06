@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings, warn_insecure_defaults
 from app.core.exceptions import (
     AppError,
     AuthError,
@@ -26,7 +26,7 @@ from app.core.security import (
     unsign_session,
     verify_password,
 )
-from app.db.session import build_engine, session_scope
+from app.db.session import build_engine, create_all_for_test, get_engine, session_scope
 
 
 class TestSettings:
@@ -63,6 +63,78 @@ class TestSettings:
         cfg.ensure_runtime_dirs()
         assert cfg.sqlite_path.parent.exists()
         assert cfg.upload_path.exists()
+
+
+class TestSettingsCacheRace:
+    """配置缓存的线程安全（RK17）。
+
+    **背景**：``get_settings`` 原先用 ``lru_cache`` 装饰，但 ``lru_cache``
+    的「构造 → 写入缓存」不是原子的。守护线程（``agent_index_notify``）
+    读配置时若正好撞上主线程的 ``cache_clear()``，会把**基于旧环境变量**
+    的实例写回缓存 —— 缓存被污染，后续用例读到错误的配置值
+    （实测表现为「随机某个用例断言失败」，与被测功能毫无关系）。
+    """
+
+    def test_cache_clear_is_not_poisoned_by_concurrent_get(self) -> None:
+        """并发 ``get_settings`` 不得把旧配置写回缓存。"""
+        import os
+        import threading
+
+        poisoned = 0
+        for _ in range(200):
+            os.environ["PER_DOC_ENABLE_EXPORT"] = "false"
+            get_settings.cache_clear()
+
+            barrier = threading.Event()
+            started = threading.Event()
+
+            def worker(barrier: threading.Event, started: threading.Event) -> None:
+                barrier.wait()
+                started.set()
+                get_settings()
+
+            thread = threading.Thread(target=worker, args=(barrier, started), daemon=True)
+            thread.start()
+            barrier.set()
+            started.wait()
+
+            os.environ["PER_DOC_ENABLE_EXPORT"] = "true"
+            get_settings.cache_clear()
+            thread.join()
+
+            if get_settings().enable_export is not True:
+                poisoned += 1
+
+        assert poisoned == 0
+
+    def test_cache_clear_api_still_works(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """``get_settings.cache_clear()`` 仍是可用的公开 API。"""
+        monkeypatch.setenv("PER_DOC_SITE_NAME", "第一个")
+        get_settings.cache_clear()
+        assert get_settings().site_name == "第一个"
+
+        monkeypatch.setenv("PER_DOC_SITE_NAME", "第二个")
+        get_settings.cache_clear()
+        assert get_settings().site_name == "第二个"
+
+
+class TestInsecureDefaultWarnings:
+    """敏感配置占位值的启动告警（§5.4 C-1 兜底）。"""
+
+    def test_placeholder_secret_key_is_reported(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PER_DOC_SECRET_KEY", "change-me-to-a-long-random-string")
+        get_settings.cache_clear()
+        warnings = warn_insecure_defaults()
+        assert any("PER_DOC_SECRET_KEY" in message for message in warnings)
+
+    def test_custom_secret_key_is_not_reported(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PER_DOC_SECRET_KEY", "a-real-random-secret-key-value")
+        get_settings.cache_clear()
+        assert warn_insecure_defaults() == []
 
 
 class TestExceptions:
@@ -164,3 +236,34 @@ class TestEngineAndSession:
             session.commit()
         session.rollback()
         assert session.execute(text("SELECT count(*) FROM _t3")).scalar() == 0
+
+
+class TestSchemaChangeGuard:
+    """表结构变更只能走 Alembic（§5.4 C-2）。"""
+
+    def test_create_all_rejected_on_configured_database(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """传入配置指向的 engine 时，建表快捷入口必须直接拒绝而不是静默生效。"""
+        monkeypatch.setenv("PER_DOC_DB_PATH", str(tmp_path / "prod.db"))
+        monkeypatch.setenv("PER_DOC_DB_URL", "")
+        get_settings.cache_clear()
+
+        with pytest.raises(RuntimeError, match="alembic upgrade head"):
+            create_all_for_test(get_engine())
+
+    def test_create_all_allowed_on_foreign_engine(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """传入其它 engine（如测试夹具的内存库）时允许建表。"""
+        monkeypatch.setenv("PER_DOC_DB_PATH", str(tmp_path / "prod.db"))
+        monkeypatch.setenv("PER_DOC_DB_URL", "")
+        get_settings.cache_clear()
+
+        engine = build_engine()
+        try:
+            create_all_for_test(engine)
+            with engine.connect() as conn:
+                assert conn.execute(text("SELECT count(*) FROM md_members")).scalar() >= 0
+        finally:
+            engine.dispose()

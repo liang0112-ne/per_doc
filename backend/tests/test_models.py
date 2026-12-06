@@ -28,6 +28,13 @@ EXPECTED_TABLES = {
     "md_attachments",
     "md_options",
     "md_logs",
+    # M1：智能体配置档案表
+    "md_agent_settings",
+    # M2：切片与向量表（派生数据，可重建）
+    "md_agent_chunks",
+    "md_agent_embeddings",
+    # M3.5：Skill 表（市场安装记录 + 用户私有 Skill）
+    "md_agent_skills",
 }
 
 
@@ -57,7 +64,7 @@ def space(session: Session, member: Member) -> Space:
 class TestTableNames:
     """表名与前缀。"""
 
-    def test_all_seven_tables_registered(self) -> None:
+    def test_all_tables_registered(self) -> None:
         actual = set(Base.metadata.tables)
         assert actual == EXPECTED_TABLES
 

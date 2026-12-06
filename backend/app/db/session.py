@@ -124,19 +124,48 @@ def session_scope() -> Iterator[Session]:
         db.close()
 
 
-def create_all() -> None:
-    """按模型元数据建表。
+def _assert_not_configured_engine(engine: Engine, action: str) -> None:
+    """拒绝在**配置指向的数据库**上执行结构操作。
 
-    仅供首次初始化与测试使用；生产环境的结构变更必须走 Alembic
-    （见 ``backend/rules/backend.mdc`` §9）。
+    表结构变更的唯一路径是 Alembic（``alembic upgrade head``），
+    见 ``backend/rules/backend.mdc`` §9。本项目曾提供基于元数据的
+    ``create_all`` / ``drop_all`` 快捷函数，但它们作用于**当前配置指向的
+    真实数据库**：一次误调用就能让结构与迁移版本脱钩，或直接清空线上表。
+
+    因此这里按「engine 身份」而非「路径名」判定 —— 路径名不可靠
+    （测试临时目录名里也常含 ``test``），而 engine 身份是确定的：
+    只要传入的正是配置指向的那个 engine，就说明误用已发生。
+
+    Args:
+        engine: 待操作的 engine。
+        action: 触发拦截的操作名，用于错误信息。
+
+    Raises:
+        RuntimeError: 传入的是配置指向的数据库。
     """
+    if engine is not get_engine():
+        return
+    raise RuntimeError(
+        f"禁止对配置指向的数据库执行「{action}」，"
+        "表结构变更必须通过 `alembic upgrade head` 执行"
+    )
+
+
+def create_all_for_test(engine: Engine) -> None:
+    """按模型元数据在**指定 engine** 上建表（仅测试使用）。
+
+    与被删除的 ``create_all()`` 的区别有两点：
+    1. engine 由调用方显式传入，不会误伤生产库；
+    2. 传入配置指向的 engine 时直接拒绝。
+
+    Args:
+        engine: 目标 engine（测试夹具创建的内存 engine）。
+
+    Raises:
+        RuntimeError: 传入的是配置指向的数据库。
+    """
+    _assert_not_configured_engine(engine, "create_all")
+
     import app.models  # noqa: F401 - 触发模型注册，确保元数据完整
 
-    Base.metadata.create_all(bind=get_engine())
-
-
-def drop_all() -> None:
-    """删除所有表（仅测试与本地重置使用）。"""
-    import app.models  # noqa: F401
-
-    Base.metadata.drop_all(bind=get_engine())
+    Base.metadata.create_all(bind=engine)

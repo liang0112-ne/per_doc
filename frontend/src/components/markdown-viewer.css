@@ -1,0 +1,254 @@
+/**
+ * MarkdownViewer 的样式。
+ *
+ * 从 `MarkdownViewer.vue` 抽出的原因（前端规则 §13）：
+ * 样式约 240 行，与组件逻辑完全无关，放在同一个文件里会让
+ * `.vue` 文件逼近 500 行，远超 300 行的上限。
+ *
+ * 用 `<style scoped src="...">` 外链，`scoped` 依然生效，
+ * 因此选择器依旧只作用于本组件的元素。
+ */
+
+.pd-md {
+  min-width: 0;
+}
+
+.pd-md-body {
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--pd-text);
+  word-break: break-word;
+}
+
+/* ---------- 标题 ---------- */
+
+.pd-md-body :deep(h1),
+.pd-md-body :deep(h2),
+.pd-md-body :deep(h3),
+.pd-md-body :deep(h4),
+.pd-md-body :deep(h5),
+.pd-md-body :deep(h6) {
+  margin: 24px 0 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--pd-text);
+  scroll-margin-top: 72px;
+}
+
+.pd-md-body :deep(h1) {
+  margin-top: 0;
+  font-size: 26px;
+}
+
+.pd-md-body :deep(h2) {
+  font-size: 21px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--pd-border);
+}
+
+.pd-md-body :deep(h3) {
+  font-size: 18px;
+}
+
+.pd-md-body :deep(h4) {
+  font-size: 16px;
+}
+
+.pd-md-body :deep(h5),
+.pd-md-body :deep(h6) {
+  font-size: 15px;
+}
+
+/* ---------- 段落与列表 ---------- */
+
+.pd-md-body :deep(p) {
+  margin: 0 0 14px;
+}
+
+.pd-md-body :deep(ul),
+.pd-md-body :deep(ol) {
+  margin: 0 0 14px;
+  padding-left: 26px;
+}
+
+.pd-md-body :deep(li) {
+  margin: 4px 0;
+}
+
+.pd-md-body :deep(li > p) {
+  margin-bottom: 6px;
+}
+
+.pd-md-body :deep(blockquote) {
+  margin: 0 0 14px;
+  padding: 8px 14px;
+  border-left: 3px solid var(--pd-primary);
+  background: var(--pd-bg);
+  color: var(--pd-text-secondary);
+  border-radius: 0 var(--pd-radius-sm) var(--pd-radius-sm) 0;
+}
+
+.pd-md-body :deep(hr) {
+  margin: 24px 0;
+  border: none;
+  border-top: 1px solid var(--pd-border);
+}
+
+/* ---------- 行内元素 ---------- */
+
+.pd-md-body :deep(code) {
+  padding: 2px 5px;
+  margin: 0 1px;
+  background: var(--pd-bg);
+  border-radius: var(--pd-radius-sm);
+  font-family: 'Cascadia Code', Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  color: var(--pd-danger);
+}
+
+.pd-md-body :deep(a) {
+  color: var(--pd-primary);
+  text-decoration: none;
+}
+
+.pd-md-body :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.pd-md-body :deep(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--pd-radius-sm);
+}
+
+.pd-md-body :deep(table) {
+  width: 100%;
+  margin: 0 0 14px;
+  border-collapse: collapse;
+  font-size: 14px;
+  display: block;
+  overflow-x: auto;
+}
+
+.pd-md-body :deep(th),
+.pd-md-body :deep(td) {
+  border: 1px solid var(--pd-border);
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.pd-md-body :deep(th) {
+  background: var(--pd-bg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pd-md-body :deep(task-list-item) {
+  list-style: none;
+}
+
+.pd-md-body :deep(ul.contains-task-list) {
+  padding-left: 20px;
+}
+
+.pd-md-body :deep(.task-list-item input) {
+  margin-right: 6px;
+}
+
+/* ---------- 代码块 ---------- */
+
+/* 包裹层：相对定位，给复制按钮提供锚点 */
+.pd-md-body :deep(.per-doc-code-wrap) {
+  position: relative;
+  margin: 0 0 16px;
+}
+
+.pd-md-body :deep(pre.per-doc-code) {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  background: var(--pd-bg-code);
+  border: 1px solid var(--pd-border);
+  border-radius: var(--pd-radius);
+  overflow-x: auto;
+  line-height: 1.6;
+}
+
+/* 包裹层存在时，代码块本身不再需要外边距（由包裹层统一承担） */
+.pd-md-body :deep(.per-doc-code-wrap > pre.per-doc-code) {
+  margin: 0;
+  padding-top: 34px;
+}
+
+/* 复制按钮 */
+.pd-md-body :deep(.per-doc-code-copy) {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pd-text-secondary);
+  background: var(--pd-bg);
+  border: 1px solid var(--pd-border);
+  border-radius: var(--pd-radius-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+/* 悬停代码块时显示按钮 —— 触屏设备没有 hover，
+   故同时在不支持 hover 的设备上常驻显示。 */
+.pd-md-body :deep(.per-doc-code-wrap:hover .per-doc-code-copy),
+.pd-md-body :deep(.per-doc-code-copy:focus-visible) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .pd-md-body :deep(.per-doc-code-copy) {
+    opacity: 1;
+  }
+}
+
+.pd-md-body :deep(.per-doc-code-copy:hover) {
+  color: var(--pd-primary);
+  border-color: var(--pd-primary);
+}
+
+.pd-md-body :deep(.per-doc-code-copy[data-copied='true']) {
+  color: var(--pd-success);
+  border-color: var(--pd-success);
+  opacity: 1;
+}
+
+.pd-md-body :deep(pre.per-doc-code code) {
+  padding: 0;
+  margin: 0;
+  background: none;
+  color: var(--pd-text);
+  font-size: 13px;
+  white-space: pre;
+}
+
+/* ---------- 数学公式 ---------- */
+
+.pd-md-body :deep(.katex-display) {
+  margin: 16px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.pd-md-body :deep(.katex) {
+  font-size: 1.05em;
+}
+
+/* ---------- 空状态 ---------- */
+
+.pd-md-empty {
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--pd-text-muted);
+  font-size: 14px;
+}

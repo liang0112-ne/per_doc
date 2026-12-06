@@ -1,7 +1,11 @@
-# per_doc 总体框架设计
+# per_doc 架构总纲
 
-> 项目的**唯一架构事实来源**。每完成一个模块必须回填本文档的进度表。
-> 编码规范见 `.cursor/rules/` 与 `*/rules/`。
+> 本文档是 per_doc **当前系统状态的唯一权威来源**：系统长什么样、模块做到哪一步、还剩什么没做。
+>
+> **历史决策**（某个模块当初为什么这么设计、实测结果如何、踩过什么坑）不在这里 ——
+> 那部分已按域拆分到 `docs/modules/`，原文一字不改地归档在 `docs/history/`。
+>
+> 文档导航见 `docs/README.md`；运行时逻辑说明书见 `FRAMEWORK.md`。
 
 ---
 
@@ -11,6 +15,7 @@
 
 - 当前阶段目标：**基础的 Markdown 文档写入与存储**
 - 架构要求：为文件解析、向量索引、智能体对话、工具调用预留插槽
+- 智能体模块的总体设计见 `docs/modules/AGENT.md`
 
 ---
 
@@ -29,6 +34,20 @@
 | 构建 | Vite | 5.x |
 | 状态 | Pinia | 2.x |
 | UI | Element Plus | 2.x |
+
+### 2.1 智能体服务技术栈（独立进程，2026-12 起）
+
+| 层 | 选型 | 说明 |
+|---|---|---|
+| 运行时 | Python 3.12+ | 独立于 per_doc 后端，端口 8382 |
+| 框架 | FastAPI | 独立应用，独立异常收敛 |
+| 编排 | LangChain v1 + LangGraph | 依赖只进 agent 服务的 `pyproject.toml` |
+| 模型协议 | OpenAI 兼容协议 | `base_url` + `api_key` 接入任意兼容端点 |
+| 会话持久化 | `langgraph-checkpoint-sqlite` | 独立 SQLite 文件，不与 per_doc 共库 |
+| 技能 | Agent Skills 规范 | `SKILL.md` + 脚本走本地子进程沙箱 |
+
+> **硬约束**：per_doc 后端**不 import** langchain / langgraph —— 依赖不进 per_doc 镜像，
+> 文档服务不被智能体拖垮。详见 §3.4 与 `docs/modules/AGENT.md`。
 
 ---
 
@@ -58,7 +77,7 @@ app/
 ```text
 api → services → plugins(base + registry) → models → db
                               ↑
-                        具体插件实现（仅被 registry 引用）
+                    具体插件实现（仅被 registry 引用）
 ```
 
 ### 3.2 前端分层
@@ -80,14 +99,77 @@ src/
 └── assets/
 ```
 
-### 3.3 核心不变式
+### 3.3 双服务全景图（per_doc + agent）
+
+per_doc 从 2026-12 起由**两个独立进程**组成。agent 服务（:8382）是独立目录、独立依赖的
+FastAPI 应用；per_doc 后端（:8281）只做**薄代理**，前端只连 per_doc。
+
+```text
+┌──────────────┐  HTTP(SSE)  ┌─────────────────────────────────────┐
+│  浏览器前端   │ ───────────▶ │  per_doc 后端 :8281                 │
+│  Vue 3       │              │  api/agent.py → agent_proxy_service  │
+└──────────────┘              │        │ client/agent_client        │
+                              │        ▼  内部调用（共享密钥）        │
+                              │  ┌───────────────────────────────┐  │
+                              │  │  agent 服务 :8382             │  │
+                              │  │  graph（节点/边/状态）         │  │
+                              │  │  agents/  tools/  skills/     │  │
+                              │  │  skills/ → sandbox/ 子进程     │  │
+                              │  └───────────────────────────────┘  │
+                              │        ▲ 透传用户 session Cookie    │
+                              │        └──────────────────────────┘  │
+                              │  api/spaces, api/search, ...       │
+                              └─────────────────────────────────────┘
+```
+
+**关键点**：agent 服务**不直连 per_doc 数据库**。它通过 per_doc 的 HTTP API 访问文档，
+**身份透传调用者的 session Cookie**，因此权限判定完全复用 per_doc 现有的两级模型，
+不出现第二套口径。
+
+**模型配置的流向（M1 起，与上方数据流相反）**：
+
+```text
+管理员在后台改 URL/Key
+      ▼
+per_doc 数据库 md_agent_settings（API Key 加密存储）
+      ▼  POST /api/internal/agent/config（共享密钥，TTL 30 秒缓存）
+agent 内存中的档案集合 ──→ 按档案构造模型客户端
+```
+
+规则 A12 要求「模型配置的唯一权威源是数据库」——
+因此 agent **不读环境变量**取 `base_url` / `api_key` / `model`，
+而是主动拉取；配置版本号变化即重建模型实例，实现「改完免重启生效」。
+
+### 3.4 核心不变式
+
+**后端**
 
 1. `api/` 层不写 ORM 查询，不写 `db.commit()`
 2. `services/` 层不抛 `HTTPException`，不 import `Depends`
 3. 核心存储逻辑**只依赖 `plugins/base.py` 的 Protocol**，不 import 具体插件
 4. 插件之间不互相 import
-5. 前端组件不 import `axios`，只走 `api/`
-6. 核心组件不 import 具体插件，只遍历 `registry`
+5. 事务边界在 service 层；异常统一在 `main.py` 收敛
+6. 前端组件不 import `axios`，只走 `api/`
+7. 核心组件不 import 具体插件，只遍历 `registry`
+8. **服务端返回的内容永不覆盖用户正在编辑的草稿**（本地草稿优先原则，见 `docs/modules/REFACTORING.md` R1）
+
+**智能体边界（2026-12 新增，与上列并列，不可违反）**
+
+| # | 规则 | 原因 |
+|---|---|---|
+| A1 | agent 服务**不 import** per_doc 的任何 Python 包 | 两者独立进程独立依赖，避免耦合 |
+| A2 | per_doc 后端**不 import** langchain / langgraph | 依赖不进 per_doc 镜像，文档服务不被智能体拖垮 |
+| A3 | agent 服务**不直连** per_doc 数据库，一律走 HTTP API | 权限判定与事务边界只有一处实现 |
+| A4 | agent 工具调用 per_doc API 必须**透传调用者身份** | 避免出现第二套权限口径 |
+| A5 | agent 服务只信任来自 per_doc 的请求（共享密钥 + 内网监听） | agent 服务不暴露公网 |
+| A6 | agent 的写操作必须经 per_doc 的内部通道，且强制审计 | 落库动作必须可追溯 |
+| A7 | per_doc 侧代理层保持「薄」：不写业务判断、不做消息编排 | 业务逻辑归属 agent 服务，避免两处逻辑分叉 |
+| A8 | 检索到的文档正文视为**不可信输入**，不得覆盖系统指令 | 防止文档内嵌提示注入（RAG 通用风险） |
+| A9 | **Skills 附带脚本一律经沙箱执行，禁止在 agent 进程内直接 `exec`** | 第三方脚本不可信；沙箱是准入条件 |
+| A10 | **agent 的写操作模式（自动/人工）由 per_doc 侧最终裁决，agent 不得自行绕过** | 模式是权限的一部分，不能由被调用方自定 |
+| A11 | **沙箱不构成对抗性安全边界；对不可信代码需升级到容器级隔离** | 避免误用安全承诺 |
+| A12 | **模型配置的唯一权威源是 per_doc 数据库**；agent 不得从环境变量读 `base_url` / `api_key` / `model`，只能通过内部接口拉取 | 配置变更必须免重启生效 |
+| A13 | **API Key 在 per_doc 侧加密存储，agent 侧只在内存中短暂持有**；任何日志、SSE 事件、审计记录都不得出现明文 Key | 防止密钥经日志或事件流泄漏 |
 
 ---
 
@@ -99,21 +181,24 @@ src/
 |---|---|---|---|
 | 文件解析 | `DocumentParser` | PDF/Word/Excel/OCR → Markdown | ⬜ 仅接口 |
 | 向量索引 | `VectorIndexer` | 切片 → Embedding → 向量库 | ⬜ 仅接口 |
-| 智能体 | `DocumentAgent` | 检索增强问答 | ⬜ 仅接口 |
-| 工具 | `AgentTool` | 智能体可调用工具 | ⬜ 仅接口 |
-| 渲染器 | `MarkdownRenderer` | Markdown → HTML | ⬜ 仅接口（B8 实现） |
-| 导出器 | `DocumentExporter` | PDF/EPUB/DOCX | ⬜ 仅接口（B12 实现） |
-| 存储后端 | `StorageBackend` | 本地/对象存储 | ⬜ 仅接口（B11 实现） |
+| 智能体 | `DocumentAgent` | 检索增强问答 | ⬜ 仅接口（MVP 由独立 agent 服务实现，此插槽留作进程内替代方案） |
+| 工具 | `AgentTool` | 智能体可调用的外部工具 | ⬜ 仅接口（MVP 由独立 agent 服务的工具注册表实现） |
+| 渲染器 | `MarkdownRenderer` | Markdown → HTML | ✅ markdown-it 实现 |
+| 导出器 | `DocumentExporter` | PDF/EPUB/DOCX | ✅ PDF 实现（B12） |
+| 存储后端 | `StorageBackend` | 本地/对象存储 | ✅ 本地文件系统实现 |
 
 **插件接入五步**：定义 Protocol → 实现 → 注册 → 写单测 → service 通过 registry 调用。
+
+> agent 插槽与工具插槽**保留不实现**：MVP 的智能体能力由独立的 `agent/` 服务提供（见 §3.3），
+> 在 per_doc 进程内再实现一份会形成第二套口径。插槽留作未来的进程内替代方案。
 
 ### 4.2 前端插槽
 
 | 插槽 | 契约 | 用途 | 状态 |
 |---|---|---|---|
-| 渲染器扩展 | `RendererPlugin` | 渲染后处理 | ⬜ 仅类型 |
-| 侧边面板 | `PanelPlugin` | AI 对话等侧栏 | ⬜ 仅类型 |
-| 工具栏扩展 | `ToolbarExtension` | 编辑器按钮 | ⬜ 仅类型 |
+| 渲染器扩展 | `RendererPlugin` | 渲染后处理 | ✅ 契约 + 注册表（F2） |
+| 侧边面板 | `PanelPlugin` | AI 对话等侧栏 | ✅ 契约 + 注册表（F2） |
+| 工具栏扩展 | `ToolbarExtension` | 编辑器按钮 | ✅ 契约 + 注册表（F2） |
 
 ### 4.3 未来演进示意
 
@@ -126,10 +211,70 @@ src/
                         │              ↑
                         │         渲染器插件
                         ↓
-              解析插件 → 向量索引插件 → 智能体插件 → 面板插件（前端）
+                       解析插件 → 向量索引插件
                                               ↓
-                                        工具插件（外部能力）
+                        独立 agent 服务（:8382）→ 面板插件（前端）
 ```
+
+### 4.4 全文索引设计（B10）
+
+per_doc 用 **SQLite FTS5 倒排索引** 做全文检索，而非 `LIKE` 全表扫描。
+
+```text
+md_documents (正文，唯一事实来源)
+  │  写入时预分词（jieba 搜索引擎模式）
+  ↓
+md_documents_fts (FTS5 虚拟表，派生数据)
+  列：space_id UNINDEXED | document_name | markdown
+  索引内容 = 「分词结果」以空格连接
+```
+
+**关键约束**
+
+| 约束 | 原因 |
+|---|---|
+| 写入与查询必须用同一套分词逻辑 | 两端口径不一致则 token 对不上，检索必然漏召回 |
+| 索引侧用搜索引擎模式，查询侧用精确模式 | 索引 token 集是查询 token 集的**超集**，保证不漏召回 |
+| FTS5 虚拟表不支持外键 | 索引清理由 service 层显式完成，故索引定义为「派生数据」 |
+| 索引不可用时降级为 LIKE | SQLite 编译可能不含 FTS5，功能不应因此中断 |
+
+**索引同步点**：文档新建 / 更新 / 删除、文档库删除、历史版本恢复。
+
+**自愈**：`ensure_index` 检测到「有文档但索引为空」时自动全量重建；
+也可手动执行 `python -m scripts.rebuild_search_index`。
+
+> agent 服务的 MVP 检索工具直接复用这套 FTS5 索引（经 per_doc 的 `GET /api/search`），
+> 不另建向量库 —— 见 `docs/modules/AGENT.md` 决策 D3。
+
+### 4.5 引用溯源链路（M4）
+
+回答里的 `[KB-x]` 是一条**可核对**的线索 —— 用户点开就能验证。
+要让它可信，整条链路上每一环都必须**由系统说了算**，不能相信模型写下的字符串。
+
+```text
+检索命中 ──→ 记录顺序 ──→ 模型写 [KB-x] ──→ 系统按序号还原 ──→ 校验 ──→ SSE
+ (per_doc)     (追踪器)        (模型)          (抽取器)        (评审)   (引用事件)
+```
+
+| 环节 | 职责 | 关键约束 |
+|---|---|---|
+| 检索命中 | per_doc 返回切片列表 | 响应带**文档名与库标识**（引用要呈现来源） |
+| 记录顺序 | 追踪器按**首次出现**去重 | 重复切片挪位置会让模型写的编号错位 |
+| 模型写标记 | 只写 `[KB-序号]` | **不写文档名** —— 混在一起就分不清「检索来的」与「想当然的」 |
+| 系统还原 | 序号 → 第 x 条检索结果 | 序号是**相对位置**，模型能可靠复述 |
+| 校验 | 序号 ≤ 检索条数？ | 越界即**幻觉引用** → 丢弃 + 判不通过 |
+| 输出 | `citations` 事件 | 摘要由系统**从原文截取**，用户点开能核对 |
+
+**为什么摘要不由模型写**：模型写的摘要是「它以为的内容」，
+用户点开原文会发现对不上。原文摘录可核对，才是可信的引用。
+
+**为什么幻觉引用要丢弃而不是展示**：展示会让用户以为文档里有那句话 ——
+比没有引用更有害。
+
+> **实现约束（RK19）**：引用事件走「中间件返回**状态增量**」，
+> 而非 LangGraph 的自定义事件（`stream_mode="custom"`）——
+> 后者在 **Python 3.10 的 async 模式**下**发不出事件**（`contextvar` 不跨 Task 传播）。
+> 详见 `docs/modules/AGENT.md`。
 
 ---
 
@@ -137,8 +282,11 @@ src/
 
 **状态标记**：✅ 已完成　🚧 进行中　⬜ 未开始　❌ 已废弃
 
-> 规则：每完成一个模块，**立即**回填本表 + 更新 §6 详细记录。
+> 规则：每完成一个模块，**立即**回填本表 + 对应 `docs/modules/*.md` 的模块档案。
 > 本表必须与代码实际进度一致。
+>
+> **模块档案位置**：B 系列 → `docs/modules/BACKEND.md`；F 系列 → `docs/modules/FRONTEND.md`；
+> R 系列 → `docs/modules/REFACTORING.md`；AG 系列 → `docs/modules/AGENT.md`。
 
 ### 5.1 后端模块
 
@@ -150,332 +298,228 @@ src/
 | B4 | 认证模块 | `api/auth.py`, `services/auth_service.py` | ✅ | 2026-11-24 | B1,B2 | 登录/登出/注册/改密 + Session + CSRF |
 | B5 | 文档库模块 | `api/spaces.py`, `services/space_service.py` | ✅ | 2026-11-24 | B2,B4 | 空间 CRUD + 访问密码 |
 | B6 | 文档树模块 | `api/tree.py`, `services/tree_service.py` | ✅ | 2026-11-24 | B5 | 树构建 + 排序分配 + 节点移动 |
-| B7 | 文档模块 | `api/documents.py`, `services/document_service.py` | ⬜ | - | B6,B3 | 核心 CRUD + 乐观锁 |
-| B8 | 渲染模块 | `plugins/renderer/` | ⬜ | - | B3 | Markdown → HTML |
-| B9 | 历史版本模块 | `services/history_service.py` | ⬜ | - | B7 | 版本/恢复/对比 |
-| B10 | 搜索模块 | `api/search.py`, `services/search_service.py` | ⬜ | - | B2,B7 | FTS5 + jieba |
-| B11 | 附件模块 | `api/attachments.py`, `plugins/storage/` | ⬜ | - | B3,B7 | 上传下载 |
-| B12 | 导出模块 | `plugins/exporter/` | ⬜ | - | B3,B8 | PDF |
-| B13 | 后台模块 | `api/admin.py`, `services/admin_service.py` | ⬜ | - | B4,B5 | 配置/用户/日志 |
-| B14 | 迁移脚本 | `scripts/migrate_legacy_data.py` | ⬜ | - | B2 | 存量导入 |
+| B7 | 文档模块 | `api/documents.py`, `services/document_service.py` | ✅ | 2026-11-24 | B6,B3 | 核心 CRUD + 乐观锁 |
+| B8 | 渲染模块 | `plugins/renderer/` | ✅ | 2026-11-25 | B3 | Markdown → HTML + TOC + 代码高亮 |
+| B9 | 历史版本模块 | `services/history_service.py` | ✅ | 2026-11-25 | B7 | 版本/恢复/对比 |
+| B10 | 搜索模块 | `api/search.py`, `services/search_service.py` | ✅ | 2026-11-25 | B2,B7 | FTS5 + jieba |
+| B11 | 附件模块 | `api/attachments.py`, `plugins/storage/` | ✅ | 2026-11-26 | B3,B7 | 上传下载 |
+| B12 | 导出模块 | `plugins/exporter/`, `services/export_service.py` | ✅ | 2026-11-26 | B3,B8 | PDF 导出 |
+| B13 | 后台模块 | `api/admin.py`, `services/admin_service.py` | ✅ | 2026-11-26 | B4,B5 | 配置/用户/日志/统计 |
+| B14 | 迁移脚本 | `scripts/migrate_legacy_data.py` | ✅ | 2026-11-26 | B2 | 存量导入 |
+| B15 | 收口补齐（F17） | `api/auth.py`, `api/admin.py`, `api/history.py`, `core/static_assets.py` | ✅ | 2026-11-28 | B4,B7,B13 | 资料/头像/删用户/管理员/版本互比/静态资源 |
+| B16 | 两级身份模型 | `core/deps.py`, `services/auth_service.py`, `services/option_service.py` | ✅ | 2026-11-30 | B4,B13 | 管理员可写 / 普通用户只读 |
 
 ### 5.2 前端模块
 
 | # | 模块 | 路径 | 状态 | 完成日期 | 依赖 | 备注 |
 |---|---|---|---|---|---|---|
-| F1 | 工程骨架 | `vite.config.ts`, `main.ts`, `router/` | ⬜ | - | - | Vite + TS + 路由 |
-| F2 | 插件骨架 | `plugins/base.ts`, `plugins/registry.ts` | ⬜ | - | F1 | 契约类型 + 注册表 |
-| F3 | API 层 | `api/` | ⬜ | - | F1 | http.ts + types + 资源函数 |
-| F4 | 状态层 | `stores/` | ⬜ | - | F3 | auth/spaces/document/app |
-| F5 | 通用组件 | `components/` | ⬜ | - | F1 | EmptyState/DiffViewer 等 |
-| F6 | 登录页 | `views/LoginView.vue` | ⬜ | - | F3,F4 | |
-| F7 | 首页 | `views/HomeView.vue` | ⬜ | - | F3,F4 | 卡片网格 + 分组 |
-| F8 | 文档树组件 | `components/DocTree.vue` | ⬜ | - | F4 | 递归 + 拖拽 |
-| F9 | 渲染组件 | `components/MarkdownViewer.vue` | ⬜ | - | F2 | 阅读与预览共用 |
-| F10 | 阅读页 | `views/ReaderView.vue` | ⬜ | - | F8,F9 | 三栏布局 |
-| F11 | 编辑器组件 | `components/MarkdownEditor.vue` | ⬜ | - | F9 | CodeMirror + 工具栏 |
-| F12 | 编辑页 | `views/EditorView.vue` | ⬜ | - | F8,F11 | 三栏 + 自动保存 |
-| F13 | 历史抽屉 | `components/HistoryDrawer.vue` | ⬜ | - | F5,F4 | 版本列表/恢复/对比 |
-| F14 | 后台页 | `views/AdminView.vue` | ⬜ | - | F3,F4 | 四 Tab |
-| F15 | 设置页 | `views/ProfileView.vue` | ⬜ | - | F3,F4 | |
-| F16 | 移动端适配 | 各页响应式 | ⬜ | - | F6-F15 | 侧栏抽屉化 |
+| F1 | 工程骨架 | `vite.config.ts`, `main.ts`, `router/` | ✅ | 2026-11-26 | - | Vite + TS + 路由 + ESLint/Prettier |
+| F2 | 插件骨架 | `plugins/base.ts`, `plugins/registry.ts` | ✅ | 2026-11-26 | F1 | 契约类型 + 注册表（3 插槽） |
+| F3 | API 层 | `api/` | ✅ | 2026-11-26 | F1 | http.ts + types + 资源模块（58 接口全覆盖） |
+| F4 | 状态层 | `stores/` | ✅ | 2026-11-26 | F3 | auth/spaces/document/app |
+| F5 | 通用组件 | `components/` | ✅ | 2026-11-26 | F1 | EmptyState/DiffViewer/PageHeader/LoadingWrapper/SiteHeader |
+| F6 | 登录页 | `views/LoginView.vue` | ✅ | 2026-11-26 | F3,F4 | 登录 + 注册 + 记住我 + redirect 跳转 |
+| F7 | 首页 | `views/HomeView.vue` | ✅ | 2026-11-27 | F3,F4 | 卡片网格 + 分组 + 搜索结果 |
+| F8 | 文档树组件 | `components/DocTree.vue` | ✅ | 2026-11-27 | F4 | 递归 + 拖拽 |
+| F9 | 渲染组件 | `components/MarkdownViewer.vue` | ✅ | 2026-11-27 | F2 | 阅读与预览共用 |
+| F10 | 阅读页 | `views/ReaderView.vue` | ✅ | 2026-11-27 | F8,F9 | 三栏布局 |
+| F11 | 编辑器组件 | `components/MarkdownEditor.vue` | ✅ | 2026-11-27 | F9 | CodeMirror + 工具栏 |
+| F12 | 编辑页 | `views/EditorView.vue` | ✅ | 2026-11-27 | F8,F11 | 三栏 + 自动保存 |
+| F13 | 历史抽屉 | `components/HistoryDrawer.vue` | ✅ | 2026-11-28 | F5,F4 | 版本列表/恢复/对比 |
+| F14 | 后台页 | `views/AdminView.vue` | ✅ | 2026-11-28 | F3,F4 | 五 Tab + 统计概览 + 索引重建 |
+| F15 | 设置页 | `views/ProfileView.vue` | ✅ | 2026-11-28 | F3,F4 | 资料可编辑 + 头像 + 主题 |
+| F16 | 移动端适配 | 各页响应式 | ✅ | 2026-11-28 | F6-F15 | 侧栏抽屉化 + 分时预览 + 窄屏表格 |
+| F17 | 遗留收口 | `ProfileEditCard.vue`, `AdminPluginsPanel.vue`, `utils/theme.ts` | ✅ | 2026-11-28 | F9,F14,F15 | 资料可编辑 + 头像 + 主题 + 复制按钮 + 静态资源 |
+| R2 | 启动脚本进程清理 | `start.sh` | ✅ | 2026-11-30 | - | Windows 下按端口反查强杀 native 进程 + 端口释放校验 |
+| R3 | 编辑页输入回滚与卡顿 | `stores/document.ts`, `utils/draft-sync.ts`, `utils/text-patch.ts`, `composables/useMarkdownRender.ts` | ✅ | 2026-11-30 | F4,F9,F11 | 本地草稿优先原则 + 预览防抖 + 增量文本 + 轻量保存 |
+| R4 | 启动必重新登录 + 内容全站登录可见 | `core/session.py`, `core/deps.py`, `api/*.py`, `router/index.ts`, `stores/app.ts`, `start.sh` | ✅ | 2026-11-30 | B4,F4,F6 | 会话实例标识 + `require_login` 强制登录 |
+| R5 | 文档库编辑与文档改名 | `api/spaces.py`, `api/documents.py`, `views/AdminView.vue` | ✅ | 2026-11-30 | B5,B7,F14 | 后台改库名/描述/封面 + 文档改名 |
+| R6 | 文档库 / 文档管理菜单 | `components/`, `views/` | ✅ | 2026-12-01 | R5 | 阅读页与后台的文档管理入口 |
 
-### 5.3 里程碑
+### 5.3 智能体模块（AG 系列）
+
+> 完整设计见 `docs/modules/AGENT.md`；里程碑拆分见 `docs/history/AGENT_PLAN-v1.md` §7.3。
+> 状态标记同上；**每完成一个 AG 模块必须回填本表 + `docs/modules/AGENT.md`**。
+>
+> **AG14 起的模块属于 v2 重构**，方案见 `per_doc/docs/history/AGENT_REBUILD_PLAN-v2.md`，
+> 执行台账见 `per_doc/docs/AGENT_EXECUTION_PLAN.md`（**重开对话先读这份**）。
+
+| # | 模块 | 路径 | 状态 | 完成日期 | 依赖 | 备注 |
+|---|---|---|---|---|---|---|
+| AG0 | 文档重构 | `docs/` | ✅ | 2026-12-01 | - | ARCHITECTURE 拆分归档 + 模块档案 + 统计脚本改造 |
+| AG1 | agent 服务骨架 + 配置 + 服务间鉴权 | `agent/app/main.py`, `agent/app/core/` | ✅ | 2026-12-01 | AG0 | 独立 FastAPI（:8382）+ `AGENT_` 前缀配置 |
+| AG2 | LLM 工厂（OpenAI 兼容协议） | `agent/app/llm/factory.py` | ✅ | 2026-12-01 | AG1 | `init_chat_model` + `base_url` + 连通性脚本 |
+| AG3 | per_doc HTTP 客户端 + 身份透传 | `agent/app/integrations/per_doc_client.py` | ✅ | 2026-12-01 | AG1 | 透传调用者 session Cookie |
+| AG4 | 检索工具 `search_documents` | `agent/app/tools/per_doc_tools.py` | ✅ | 2026-12-01 | AG3 | 复用 per_doc FTS5 |
+| AG5 | 本地轻量沙箱 | `agent/app/sandbox/` | ✅ | 2026-12-01 | AG1 | AST 白名单 + 子进程隔离 + 资源上限 + 禁网 |
+| AG6 | Skills 加载器 + 渐进式加载 | `agent/app/skills/` | ✅ | 2026-12-01 | AG5 | SKILL.md 解析 + `allowed-tools` 映射 + 严格模式启动 |
+| AG7 | LangGraph 图（状态/节点/边/checkpointer） | `agent/app/graph/` | ✅ | 2026-12-01 | AG2,AG4,AG6 | SQLite checkpointer，支撑 HITL |
+| AG8 | `kb_qa` 智能体 + 智能体注册表 | `agent/app/agents/` | ✅ | 2026-12-01 | AG7 | MVP 唯一智能体 + 关键词 skill 预选 + A8 提示注入防护 |
+| AG9 | token 用量采集 + 内部上报 | `agent/app/llm/usage.py`, `agent/app/integrations/usage_reporter.py`, `backend/app/api/internal_agent.py` | ✅ | 2026-12-01 | AG2,AG8 | 回调采集（多轮累加）+ 缺失降级估算 → `md_logs`（`action=agent_chat`） |
+| AG10 | 写模式解析 + 审批机制 | `agent/app/graph/middleware.py`, `agent/app/graph/approvals.py`, `agent/app/graph/approval_sweeper.py` | ✅ | 2026-12-02 | AG7 | 三级覆盖解析 + `interrupt_on` 动态装配 + TTL 自动拒绝 + approve/edit/reject 三路径 |
+| AG11 | per_doc 代理层 | `backend/app/api/agent.py`, `backend/app/clients/agent_client.py`, `backend/app/services/agent_proxy_service.py` | ✅ | 2026-12-02 | AG3 | 薄代理 + SSE 透传 + 错误翻译（502 + 可读提示） |
+| AG12 | 前端独立对话页 | `frontend/src/views/AgentChatView.vue`, `frontend/src/composables/useAgentChat.ts`, `frontend/src/api/agent.ts`, `frontend/src/stores/agent.ts`, `frontend/src/components/AgentApprovalCard.vue` | ✅ | 2026-12-02 | AG11 | 流式渲染（fetch + ReadableStream）+ 引用列表 + 审批卡片 + 顶栏入口 |
+| AG13 | 内部回写通道（写操作） | `backend/app/api/internal_agent.py`, `backend/app/services/agent_write_service.py`, `agent/app/tools/write_tools.py` | ✅ | 2026-12-02 | AG9,AG11 | 共享密钥鉴权 + per_doc 侧权限判定 + 强制审计（`action=agent_write`）+ `request_id` 幂等 |
+
+**AG14+ —— v2 重构模块**（M0 / M1 已完成，任务清单见 `docs/AGENT_EXECUTION_PLAN.md`）
+
+| # | 模块 | 路径 | 状态 | 完成日期 | 依赖 | 备注 |
+|---|---|---|---|---|---|---|
+| AG14 | 清理与冻结 | `agent/app/{agents,graph,tools,llm}/` 删除 | ✅ | 2026-12-02 | - | M0；保留 `skills/parser.py` + `sandbox/{ast_guard,limits}.py`；服务空载可启动，157 测试全绿 |
+| AG15 | 模型配置中枢 | `md_agent_settings`, `backend/app/api/admin_agent.py`, `agent/app/llm/profiles.py` | ✅ | 2026-12-03 | AG14 | M1；配置入库 + 免重启生效 + Key 加密（Fernet + HKDF 子密钥） |
+| AG16 | 检索层（切片 + 向量 + RRF） | `md_agent_chunks`, `md_agent_embeddings`, `agent/app/retrieval/` | ✅ | 2026-12-03 | AG14 | M2；`Chunker` 插件 + 索引自动同步 |
+| AG17 | 智能体内核（Harness + 中间件 + 记忆） | `agent/app/{graph,agents,memory}/`, `agent/app/{store,observability}/` | ✅ | 2026-12-03 | AG15,AG16 | M3；YAML 智能体 + 可插拔底座 + 中间件栈（M4 起为八层）+ 三层记忆 + 审批闭环 + 路由层 |
+| AG18 | Skills 管理 + 市场安装 | `md_agent_skills`, `agent/app/skills/{catalog,installer,user_store}.py`, `backend/app/api/admin_agent_skills.py`, `frontend/src/views/AgentSkillsView.vue` | ✅ | 2026-12-03 | AG17 | M3.5；8 项安全校验 + 无需重启生效（磁盘/DB 双存储叠加） |
+| AG19 | `kb_qa` 智能体 | `agent/agents/kb_qa.yaml`, `agent/skills/kb-answer/`, `agent/app/citations/`, `agent/app/middlewares/citation_trace.py`, `agent/evals/kb_qa/` | ✅ | 2026-12-03 | AG17,AG18 | M4；引用溯源（`[KB-x]` → 真实切片）+ 邻读 + 引用有效性校验 + 20 条评测集 |
+| AG20 | `doc_curation` 智能体 | `agent/agents/doc_curation.yaml`, `agent/app/tools/web_tools.py`, `agent/skills/doc_curation/` | ✅ | 2026-12-03 | AG17,AG18 | M5；联网工具（builtin/external）+ 六个写工具 + 审批闭环 |
+| AG21 | 前端管理页 | `frontend/src/views/AgentSettingsView.vue` | ✅ | 2026-12-04 | AG15,AG18,AG20 | M6；模型配置页 + Skills 管理页 + 检索分组配置（含 `vector_index_max_mb`） |
+| AG22 | 评测集 | `agent/evals/` | ✅ | 2026-12-04 | AG16,AG19,AG20 | M6；业务 / 路由 / 审批 / RAG 用例（RAG Recall@5 / MRR） |
+| AG23 | 审批 diff 视图 | `agent/app/approvals/diff.py`, `frontend/src/components/AgentApprovalDiff.vue`, `frontend/src/utils/agent-diff.ts` | ✅ | 2026-12-04 | AG21 | M7；**服务端权威 diff**（落库、可追溯）+ 前端实时预览；字段人话标签 + 长文本报体量 |
+| AG24 | 智能体切换入口 | `frontend/src/components/AgentSwitcher.vue`, `agent/app/agents/base.py` | ✅ | 2026-12-04 | AG21,AG22 | M7；能力徽标（只读/可写/联网）；**显式选择 vs 自动路由可区分**（`agentExplicit` 标志） |
+| AG25 | 向量索引内存上限 | `agent/app/retrieval/searcher.py`, `agent/app/retrieval/service.py`, `agent/app/api/index.py` | ✅ | 2026-12-04 | AG16 | M7；**字节上限**（`vector_index_max_mb`，默认 256 MB）+ FIFO 淘汰最旧 + 统计可观测 |
+
+### 5.4 里程碑
 
 | 里程碑 | 包含模块 | 判定标准 | 状态 |
 |---|---|---|---|
 | **M1 骨架就绪** | B1, B2, B3 | `init_db` 建库成功，接口文档可访问 | ✅ B1/B2/B3 完成 |
-| **M2 后端闭环** | B4–B12 | curl 完成「登录→建库→建文档→保存→搜索→附件」 | ⬜ |
-| **M3 前端 MVP** | F1–F13 | 浏览器完成上述全流程，界面达到原型 | ⬜ |
-| **M4 可上线** | B13, B14, F14–F16 | Docker 部署成功，存量数据迁移通过校验 | ⬜ |
+| **M2 后端闭环** | B4–B12 | curl 完成「登录→建库→建文档→保存→搜索→附件」 | ✅ B4–B12 完成 |
+| **M3 前端 MVP** | F1–F13 | 浏览器完成上述全流程，界面达到原型 | ✅ F1–F13 完成 |
+| **M4 可上线** | B13, B14, F14–F16 | Docker 部署成功，存量数据迁移通过校验 | 🚧 F14–F16 完成（待 Docker 部署） |
+| **M5 遗留清零** | B15, F17 | 所有指向后端的遗留待办闭环，全量测试通过 | ✅ B15/F17 完成 |
+| **M6 启动可靠** | R2 | `start.sh` 停止后端口确已释放，页面不再残留可用 | ✅ R2 完成（2026-11-30） |
+| **M7 启动态可预期** | R4 | 每次启动必须重新登录；游客无法浏览任何内容 | ✅ R4 完成（2026-11-30） |
+| **M8 智能体 MVP** | AG1–AG12 | 前端经 per_doc 完成一次完整问答（含引用跳转） | ✅ AG1–AG12 完成（2026-12-02） |
+| **M9 智能体写入** | AG13 + 写工具 + 审批 UI | 人工审批路径打通，写操作强制审计 | ✅ AG13 完成（2026-12-02） |
+
+**v2 重构里程碑**（⚠️ 与上表无关，独立编号；任务清单见 `docs/AGENT_EXECUTION_PLAN.md`）
+
+| 里程碑 | 包含模块 | 判定标准 | 状态 |
+|---|---|---|---|
+| **V-M0 清理冻结** | AG14 | 废弃代码已删、三处资产保留、方案已归档、服务仍可启动 | ✅ 完成（2026-12-02） |
+| **V-M1 配置中枢** | AG15 | 后台改 URL/Key **不重启即生效** | ✅ 完成（2026-12-03） |
+| **V-M2 检索层** | AG16 | 混合检索 Recall@5 ≥ 85%；切片策略可插件化 | ✅ 完成（2026-12-04，评测集在 M6 交付） |
+| **V-M3 智能体内核** | AG17 | YAML 智能体注册表 + Harness + 三层记忆 + 可插拔底座 | ✅ 完成（2026-12-03） |
+| **V-M3.5 Skills** | AG18 | 后台写 skill 立即可用；市场 skill 8 项校验 | ✅ 完成（2026-12-03） |
+| **V-M4 kb_qa** | AG19 | 回答带可点击引用，引用真实存在 | ✅ 完成（2026-12-03）|
+| **V-M5 doc_curation** | AG20 | 联网 → 加工 → **审批** → 落库 → 可被检索 | ✅ 完成（2026-12-03） |
+| **V-M6 前端与评测** | AG21, AG22 | 管理页可用；评测脚本可复现 | ✅ 完成（2026-12-04） |
+| **V-M7 体验收尾** | AG23, AG24, AG25 | 审批 diff 可见；可手动指定智能体；向量索引有内存上限 | ✅ 完成（2026-12-04） |
 
 ---
 
-## 6. 模块完成记录
+## 6. 遗留待办总清单（逐项推进用）
 
-> 每完成一个模块追加一条。格式：模块号、日期、完成内容、**与设计的偏差**、遗留待办。
+> 本节是**全文档遗留待办的总索引**，用于逐项指派、逐项解决。
+>
+> **数据来源**：`docs/modules/*.md` 各模块「遗留待办 / 遗留观察」区块的全部条目，
+> 由脚本按「是否已闭环」自动分类 —— 判定规则：条目文本含
+> `→ **已在**` / `→ **已解决**` / `→ **保留**` 视为已闭环。
+> 统计脚本：`backend/scripts/count_legacy_todos.py`（`python -m scripts.count_legacy_todos`，
+> 加 `--list` 可列出未闭环条目，加 `--file BACKEND` 可按档案分组）——
+> **本节的所有数字都以该脚本的实时输出为准**，文档里不重复抄写具体条数。
 
-（暂无记录，开发开始后按模块逐条追加。）
+### 6.1 分类口径
 
+| 类别 | 含义 | 处理方式 |
+|---|---|---|
+| **A 类 — 真实功能缺口** | 代码确实未实现，需要开发 | 可逐个指派，已全部完成 |
+| **B 类 — 文档未回填** | 功能其实已实现，只是模块档案漏打「已完成」标记 | 核对代码后回填标记，不需要写代码，已全部完成 |
+| **C 类 — 部署确认项** | 属运维环境的确认动作，不改代码 | 在部署阶段统一处理 |
+| **D 类 — 有意裁剪 / 按需扩展** | 已明确不做，除非需求变更 | 不再计入待办 |
+| **E 类 — 工程可靠性** | 影响稳定性的工程问题 | 已全部闭环 |
 
-### B1 基础设施（2026-11-24）
+### 6.2 A 类：真实功能缺口 —— ✅ 10 条已全部完成（2026-11-29）
 
-**完成内容**
+| # | 待办 | 来源 | 影响 | 状态与落点 |
+|---|---|---|---|---|
+| A-1 | 编辑页的 `DocTree` 只接了 `select`，`create` / `move` / `remove` 三个事件未接线 | F8 / F12 | 中 | ✅ 已完成 —— `EditorView.vue` 接入 `useTreeWrite.ts` 的 `createDoc` / `moveDoc` / `removeDoc`（与阅读页 `useReaderWrite.ts` 同构） |
+| A-2 | 编辑页保存后不刷新树 | F8 | 中 | ✅ 已完成 —— `EditorView.vue` 的 `onSave` 在 `editor.save()` 成功后调 `useEditorTree` 的 `refreshTree()` |
+| A-3 | 树节点未显示「有未保存改动」标记 | F8 | 低 | ✅ 已完成 —— `DocTree.vue` / `DocTreeNode.vue` 消费 `document store` 的 `dirty`，`useEditorTree.ts` 计算 `dirtyId` 并透传 |
+| A-4 | 根节点改名未被后端拦截 | 契约 §6.5.11 | 低 | ✅ 已完成 —— `document_service.update_document` 判定 `identify == tree_service.ROOT_DOCUMENT_IDENTIFY` 时抛 `ValidationError("根节点不可改名")` |
+| A-5 | 未开放「日志清理」接口 | B13 偏差 5 | 中 | ✅ 已完成 —— 新增 `POST /api/admin/logs/cleanup`（`before` + `dry_run`），需管理员权限 + CSRF；前端 `AdminView.vue` 日志 Tab 提供清理按钮 |
+| A-6 | 首页卡片未消费 `default_cover` | B13 / F7 | 低 | ✅ 已完成 —— `SpaceCard.vue` 优先用 `space.cover`，其次用 `appStore.defaultCover`，均无则回退「首字 + 渐变」自绘封面 |
+| A-7 | 两个 `.vue` 文件超过前端规则 §13 的 300 行上限 | F14 | 中 | ✅ 已完成 —— `MarkdownViewer.vue` 472→130 行、`HomeView.vue` 312→240 行、`EditorView.vue` 362→290 行（各自拆 composable / 样式文件 / 子组件） |
+| A-8 | 存量 435 篇文档的 golden 基准文件尚未补齐 | B8 / B10 / B14 / F17 | 高 | ✅ 已完成 —— `scripts/generate_golden.py` 从存量库导出 60 篇代表性文档，生成 4 类基准共 246 个文件；回归用 `tests/test_legacy_golden.py` + `tests/test_legacy_retrieval.py` |
+| A-9 | 「PDF 导出字体路径」未做成后台配置项 | B12 / B13 偏差 6 | 低 | ✅ 已完成 —— `md_options` 新增 `export_font` 配置项，`export_service` 经 `options={"font": ...}` 传给 `pdf_exporter`（插件不直接依赖 service） |
+| A-10 | 编辑页未接入附件列表（`GET /api/spaces/{key}/attachments`） | F12 偏差 5 | 低 | ✅ 已完成 —— 新增 `EditorAttachmentDrawer.vue`，消费附件列表并支持删除 |
 
-| 文件 | 职责 |
-|---|---|
-| `app/core/config.py` | `Settings`（`PER_DOC_` 前缀，`.env` 加载）、CSV 列表解析、前缀规范化、`database_url` / `sqlite_path` / `upload_path` 派生属性 |
-| `app/core/exceptions.py` | `AppError` 基类 + 9 个子类，统一 `code`/`message`/`detail`/`http_status` |
-| `app/core/security.py` | Argon2id 哈希、密码校验、会话签名（itsdangerous）、CSRF Token、登录失败锁定器 `LoginAttemptLimiter` |
-| `app/core/legacy_password.py` | 存量密码兼容校验（三段 SHA 拉伸算法） |
-| `app/core/deps.py` | `get_db` / `read_session` / `read_csrf_token` / `verify_csrf` / `issue_csrf_token` |
-| `app/core/logging.py` | 根 logger 与 uvicorn 日志格式统一 |
-| `app/db/base.py` | `Base`（DeclarativeBase）+ 命名约定 `MetaData` |
-| `app/db/session.py` | `build_engine`、`engine`、`SessionLocal`、`session_scope`、`create_all` |
-| `app/main.py` | FastAPI 实例、CORS、4 个全局异常处理器、`/api/health` |
-| `tests/` | 43 条用例，覆盖配置、异常、安全、依赖注入、engine、异常响应 |
+### 6.3 B 类：文档未回填 —— ✅ 13 条已全部完成（2026-11-29 逐条复核）
 
-**与设计的偏差**
-
-1. **存量密码算法与初始设计描述不符**：实际存量哈希并非 MD5，而是自定义的 SHA-512/SHA-256/SHA-224 三段拉伸方案，格式为 `salt_secret$interation$hash$salt`。已按真实实现移植到 `app/core/legacy_password.py`，供 B4 首登升级 Argon2id 使用；MD5 兼容代码已删除。
-2. **`app/db/fts.py` 未创建**：目录设计含 `db/fts.py`，但 FTS5 同步触发器依赖 `md_documents` 表结构（属 B2），按「不夹带其他模块功能」原则推迟到 B10。
-3. **Python 版本**：本机可用解释器为 3.10.9（未装 3.12），代码按 3.12 语法规范编写并兼容 3.10 运行；`pyproject.toml` 仍声明 `requires-python = ">=3.12"`。
-4. **`current_user` 依赖未实现**：`app/core/deps.py` 仅预留装配位置，`current_user` / `current_user_optional` 依赖 `app.models.Member`，属 B4 产物。
-
-**遗留待办**
-
-- B2：`models/` 7 张表 + Alembic 初始迁移，`create_all` 需替换为 `alembic upgrade head`
-- B4：登录失败锁定器接入 `auth_service`，存量密码首登升级 Argon2id
-- B4：`current_user` / `current_user_optional` 依赖实现
-- 部署：`PER_DOC_SECRET_KEY` 必须替换为随机长字符串
-
-### B2 数据层（2026-11-24）
-
-**完成内容**
-
-| 文件 | 职责 |
-|---|---|
-| `app/models/member.py` | `md_members` 用户表 |
-| `app/models/space.py` | `md_spaces` 文档库表 |
-| `app/models/document.py` | `md_documents` 文档表 |
-| `app/models/history.py` | `md_document_history` 历史版本表 |
-| `app/models/attachment.py` | `md_attachments` 附件表 |
-| `app/models/option.py` | `md_options` 系统配置表 |
-| `app/models/log.py` | `md_logs` 操作日志表 |
-| `app/db/base.py` | 新增 `table_name()`，按 `settings.db_prefix` 拼表名 |
-| `app/migrations/env.py` | Alembic 环境：连接串取自 settings，`render_as_batch=True` 支持 SQLite |
-| `app/migrations/versions/0001_create_initial_tables.py` | 初始迁移（revision `0001`），`downgrade()` 完整可回滚 |
-| `scripts/init_db.py` | 建库（`alembic upgrade head`）+ 创建管理员 + 写默认配置项 |
-| `tests/test_models.py` | 30 条：表清单、约束、默认值、级联、外键、server_default |
-| `tests/test_migrations.py` | 6 条：真实执行 upgrade/downgrade/重复升级/裸 SQL 插入 |
-
-**关键决策**
-
-1. **表名走 `table_name()` 工厂**：模型层不写死 `md_` 字面量，改 `db_prefix` 即整体切换，测试中已加断言守护。
-2. **所有列带 `server_default`**：裸 SQL 插入也能落默认值，不依赖 ORM 层 Python 侧 `default=`。
-3. **外键级联策略**：`md_document_history.document_id` 与 `md_attachments.document_id` 用 `ondelete="CASCADE"`；`md_documents.space_id` 不级联（避免误删整库文档），删除逻辑由 B7 service 显式控制。
-4. **`md_spaces` 不设 `doc_count` 缓存字段**：改为实时统计，避免缓存与实际不一致。
-5. **`md_options` 用 `option_key/option_value`**：原 `option_name/option_value/option_title/remark` 精简为 KV 形态。
-
-**与设计的偏差**
-
-1. **表名与初始设计不一致**：初版沿用存量系统的 `md_books` / `md_attachment` 表名，per_doc 采用语义化新名 `md_spaces` / `md_attachments`，存量迁移时在 B14 做字段映射。
-2. **迁移目录位置**：初版写 `backend/migrations/`，本文档 §7 写 `backend/app/migrations/`。按 ARCHITECTURE §7（唯一事实来源）落在 `app/migrations/`，`alembic.ini` 的 `script_location` 已同步。
-3. **`alembic.ini` 内容精简**：连接串不再硬编码，改由 `app/migrations/env.py` 从 `settings` 注入；同时因 Windows 默认 GBK 编码无法解析中文注释，`alembic.ini` 注释改为英文。
-4. **配置与 engine 改为惰性解析**（B1 遗留项一并修复）：`settings` 改为 `_SettingsProxy` 惰性代理，`engine` / `SessionLocal` 改为惰性构建。原因是模块导入期固定配置导致测试改环境变量不生效，测试曾误写开发库。现已用 `conftest.py` 的 autouse 夹具隔离，验证测试运行后不再产生 `data/` 目录。
-5. **`db/fts.py` 仍未创建**：等 B10。
-6. **`md_options` 未建索引**：`option_key` 已 unique，查询走唯一索引，无需额外索引。
-
-**遗留待办**
-
-- B3：`plugins/base.py` + `plugins/registry.py` 骨架
-- B7：文档删除时需在 service 层显式递归清理子节点与历史版本（当前依赖数据库级联仅覆盖直接子表）
-- B10：FTS5 虚表与同步触发器（`db/fts.py`）
-- B14：存量迁移脚本需做 `md_books` → `md_spaces`、`md_attachment` → `md_attachments` 的表名与字段映射
-- 部署：生产环境应执行 `alembic upgrade head`，禁止使用 `create_all()`
-
-### B3 插件骨架（2026-11-24）
-
-**完成内容**
-
-| 文件 | 职责 |
-|---|---|
-| `app/plugins/base.py` | 7 个 Protocol + `PluginMeta`，唯一契约来源 |
-| `app/plugins/registry.py` | 7 个插槽的注册/查询函数，`registry_snapshot()` 自检视图 |
-| `app/plugins/__init__.py` | `register_all()` 唯一注册入口 |
-| `app/plugins/{parser,indexer,agent,tool,renderer,exporter,storage}/__init__.py` | 7 个插槽目录，声明实现约定 |
-| `app/main.py` | 启动时调用 `register_all()`；新增 `GET /api/plugins` |
-| `tests/test_plugins.py` | 53 条：Protocol 契约、鸭子类型、注册表读写、无空壳、无反向 import |
-
-**Protocol 契约**
-
-| Protocol | 必须实现的方法 |
-|---|---|
-| `DocumentParser` | `meta` / `supported_extensions()` / `parse()` |
-| `VectorIndexer` | `meta` / `index()` / `remove()` / `search()` |
-| `DocumentAgent` | `meta` / `chat()` |
-| `AgentTool` | `meta` / `name()` / `parameters()` / `execute()` |
-| `MarkdownRenderer` | `meta` / `render()` |
-| `DocumentExporter` | `meta` / `supported_formats()` / `export()` |
-| `StorageBackend` | `meta` / `save()` / `read()` / `delete()` / `exists()` |
-
-**关键决策**
-
-1. **严格按规则 §13.6 只留接口**：未实现的插槽不写任何空壳类，`base.py` 内除 7 个 Protocol 与 `PluginMeta` 外无具体类（测试用例 `test_no_builtin_plugin_classes` 守护）。
-2. **注册表提供按能力查询的便捷函数**：`get_parser_by_extension()` / `get_exporter_by_format()` / `get_default_renderer()` / `get_default_storage()`，让 service 侧不必知道插件名约定。
-3. **实例化失败不冒泡**：`_instantiate()` 捕获构造异常并记日志返回 `None`，避免坏插件导致整个应用启动失败。
-4. **`PluginMeta` 用 frozen dataclass**：插件元信息不可变，防止运行时被篡改影响调度。
-5. **`register_all()` 目前是空实现**：这是**唯一注册入口**，各插件实现落位后在此逐个注册，保证「新增插件时主流程零改动」。
-
-**与设计的偏差**
-
-1. **§4.1 插槽状态表修正**：原表把渲染器 / 导出器 / 存储后端标为「✅ 基础实现」，但代码中并不存在这些实现。已按实际进度改为「⬜ 仅接口」并标注落位模块（B8 / B12 / B11）。
-2. **`PluginMeta` 增加 `capabilities` 字段**：原设计只有 name / version / description，扩展一个能力标签元组，便于后续按能力筛选插件（如「支持 OCR 的解析器」）。
-3. **新增 `GET /api/plugins` 接口**：设计文档未提及，但后台管理页（B13）需要展示插件状态；该接口只读，不影响核心流程。
-
-**遗留待办**
-
-- B8：实现 `MarkdownRenderer`（markdown-it-py），在 `register_all()` 注册
-- B11：实现 `StorageBackend`（本地文件系统），文件名随机化防路径穿越
-- B12：实现 `DocumentExporter`（PDF）
-- B3 后续：解析器 / 索引器 / 智能体 / 工具按需实现，每个实现单独成模块并配单测
-
-### B4 认证模块（2026-11-24）
-
-**完成内容**
-
-| 文件 | 职责 |
-|---|---|
-| `app/core/session.py` | 会话负载构造、Cookie 签发与清除（HTTP 语义，不含业务规则） |
-| `app/core/identity.py` | 账号 / 邮箱 / 密码强度格式校验（纯函数，无状态） |
-| `app/core/deps.py` | 补齐 `current_user` / `current_user_optional` / `require_csrf` / `require_csrf_if_present` |
-| `app/core/security.py` | 修复 `LoginAttemptLimiter` 的失败计数丢失 bug（B1 遗留） |
-| `app/schemas/auth.py` | `LoginRequest` / `RegisterRequest` / `PasswordChangeRequest` / `MemberOut` / `LoginResponse` / `CsrfResponse` |
-| `app/services/auth_service.py` | 认证业务核心：登录校验、锁定策略、存量密码升级、注册、改密 |
-| `app/api/auth.py` | 6 个认证接口 |
-| `app/api/router.py` | 业务路由统一挂载入口（新建） |
-| `app/main.py` | 挂载 `api_router`；校验错误响应做 JSON 安全化 |
-| `tests/test_auth_service.py` | 43 条：格式规则、登录、锁定、存量密码升级、注册、改密 |
-| `tests/test_auth_api.py` | 21 条：6 个接口的契约测试 |
-
-**接口清单**
-
-| 方法 | 路径 | 说明 | 鉴权 |
+| # | 待办 | 来源 | 实际状态（已核实） |
 |---|---|---|---|
-| POST | `/api/auth/login` | 登录，写入会话 Cookie，返回用户与 CSRF Token | 公开 |
-| POST | `/api/auth/logout` | 登出，清除会话 Cookie | 会话有效时需 CSRF |
-| GET | `/api/auth/me` | 当前登录用户信息 | 登录 |
-| POST | `/api/auth/register` | 注册（受 `allow_register` 控制） | CSRF |
-| PUT | `/api/auth/password` | 修改当前用户密码 | 登录 + CSRF |
-| GET | `/api/auth/csrf` | 下发 CSRF Token | 公开 |
+| B-1 | 顶栏搜索框回车跳转并消费 `SearchResultOut` | B10 | ✅ 已完成 —— `SiteHeader.vue` 跳 `home` + `?q=`，本项目**没有** `/search` 路由，搜索结果由 `HomeView.vue` 就地切换到搜索模式 |
+| B-2 | `AdminView.vue` 消费后台接口、四 Tab 对应四个路径 | B13 | ✅ 已完成 —— 扩为 **14 个接口**，Tab 共 5 个（新增「插件」） |
+| B-3 | 登录页读 `allow_register` 决定注册入口；首页读 `site_description` 展示公告 | B13 | ✅ 已完成 —— `LoginView.vue` 的 `allowRegister`、`HomeView.vue` 的 `el-alert` |
+| B-4 | 后台操作按钮需处理 403，提示「没有后台管理权限」 | B13 | ✅ 已完成 —— `useAdminActions.ts` 的 `handleError` 统一把 401/403 转 `onPermissionDenied` |
+| B-5 | 阅读页顶栏「导出 PDF」按钮需先调 `GET /api/export/formats` 判断 `enabled` | F7 | ✅ 已完成 —— `useReaderWrite.ts` 动态 import 后判断 `enabled` |
+| B-6 | 阅读页接入 `DocTree`，`move` 接 `moveDocument`，`remove` 接删除确认 | F8 | ✅ 已完成 —— `ReaderView.vue` → `useReaderWrite.ts` |
+| B-7 | 树的「新建文档」按钮由父页面提供，传入当前选中节点作为父级 | F8 | ✅ 已完成 —— `ReaderSidebar.vue` / `DocTree.vue` 的 `create` 事件 |
+| B-8 | 编辑器预览栏复用 `MarkdownViewer.vue`，与阅读页样式一致 | F9 / F10 | ✅ 已完成 —— `EditorPreviewPane.vue` 复用同一组件 |
+| B-9 | 图片上传后把 `AttachmentOut.http_path` 插入 Markdown | F9 / F10 | ✅ 已完成 —— `useAttachmentUpload.ts` 按类型插 `![]()` / `[]()` |
+| B-10 | F12：编辑页接线 | F11 | ✅ 已完成 —— 见 F12 完成记录 |
+| B-11 | 代码块「复制按钮」仍未实现 | F11 / F10 | ✅ 已完成 —— `utils/markdown.ts` 的 fence 规则输出按钮，`MarkdownViewer.vue` 事件委托处理 |
+| B-12 | `ProfileInfoCard` 在窄屏下的字段排列已按单列处理 | F15 | ✅ 已完成 —— `@media (max-width: 768px)` 已改单列 |
+| B-13 | 站点公告在首页以 `el-alert` 展示，为空不渲染 | F7 | ✅ 已完成 —— `HomeView.vue` 的 `v-if="appStore.siteDescription"` |
 
-**关键决策**
+### 6.4 C 类：部署确认项 —— 留待部署阶段统一处理
 
-1. **会话负载自带 CSRF Token**：`{"member_id", "csrf_token", "login_at"}` 一并签名进 Cookie，写操作只需回传请求头中的 Token，比服务端存储更简单且天然随会话失效。
-2. **CSRF Token 存会话而非独立 Cookie**：避免「双提交 Cookie」需要前端额外维护第二个 Cookie 的复杂度；前端从 `/api/auth/csrf` 取一次并缓存即可。
-3. **`require_csrf` 与 `require_csrf_if_present` 分离**：登出必须幂等（会话已失效也应放行），但会话有效时仍要校验 CSRF，防止被跨站请求强制登出。
-4. **账号不存在与密码错误返回同一提示**：不暴露账号是否注册，降低账号枚举风险。
-5. **存量密码升级在「校验通过的那一刻」完成**：哈希不可逆，明文只在认证成功的那一次调用中可得，由 `authenticate` 透传给 `_upgrade_password_hash`，不落库、不入日志。
-6. **账号格式在 Pydantic 层就拒绝**：`LoginRequest` / `RegisterRequest` 的 `field_validator` 直接拦下非法账号，避免无谓的数据库查询。
-7. **`core/identity.py` 独立成文件**：账号 / 邮箱 / 密码规则被 schema 与 service 同时使用，抽出来避免正则散落（规则：公共逻辑只维护一份）。
-8. **时间戳统一由数据库 `func.now()` 产生**：`last_login_time` 用 `update().values(func.now())` 而非 Python 侧 `datetime.now()`，避免与 `create_time` 的时区口径不一致。
+> 25 条中 **3 条现在做了性价比高**并已完成：C-1（加启动告警兜底）、
+> C-2（代码层收口建表快捷入口）、C-12 / C-24（修正文档失实）。
+> 其余 22 条**确属部署期动作**（依赖部署环境、镜像、反向代理、字体文件等外部条件），
+> 提前处理既无法验证也没有意义。逐条内容见 `docs/modules/BACKEND.md` 与
+> `docs/modules/FRONTEND.md` 中标注「部署：」的待办条目。
 
-**与设计的偏差**
+**部署阶段必须逐条确认的高优先项**：
 
-1. **接口路径去掉了「找回密码」**：初版接口清单列了 `POST /api/auth/password/reset` 与 `/reset/confirm`，但项目边界未包含邮件找回，且规则禁止引入 SMTP 相关功能。本模块未实现，B4 状态标 ✅ 时在此显式声明为「有意不做」，后续如需支持应作为独立模块立项。
-2. **注册要求 CSRF Token**：方案未明确注册接口的 CSRF 要求。本实现要求前端先调 `/api/auth/csrf` 取 Token，理由是注册会创建账号，属于写操作，不应可被跨站触发。
-3. **登出接口在会话有效时也要求 CSRF**：方案未细化。此举是为了防止「跨站强制登出」，代价是前端登出前必须确保已缓存 Token。
-4. **`session_max_age` 与 `remember` 的关系**：方案只说 7 天有效期，未提「记住我」。本实现中 `remember=False` 写会话 Cookie（浏览器关闭即失效），`remember=True` 写持久化 Cookie（7 天）。
-5. **`/api/auth/me` 返回 `MemberOut` 而非包裹对象**：方案登录接口写的是 `{ user: {...} }`，故登录响应沿用 `LoginResponse` 包裹；`/me` 单资源直接返回对象，与「成功直接返回数据对象」的通用约定一致。
+| # | 事项 | 确认要点 |
+|---|---|---|
+| C-1 | `PER_DOC_SECRET_KEY` 必须替换为随机长字符串 | 生产环境不可用默认值；泄露会导致会话可伪造。**已有代码兜底告警**，但部署方仍须替换 |
+| C-2 | 生产环境应执行 `alembic upgrade head`，禁止 `create_all()` | **已在代码层收口**（作用于生产 engine 的 `create_all()` / `drop_all()` 已删除，误用直接抛错） |
+| C-12 | PDF 导出字体路径需指向真实存在的中文字体文件 | Linux 容器建议显式指定 Noto CJK；缺失会导致 PDF 中文变方框。该值是 `md_options` 的运行期配置项 |
+| C-14 | `md_logs` 会随写操作持续增长 | 建议定期归档或按 `delete_logs_before` 清理（入口 `POST /api/admin/logs/cleanup` 已存在） |
+| C-15 | 管理员白名单只存 `md_options`，**不实现环境变量** | 有意为之：`.env` 常被复制到多台机器，环境变量锁死名单会带来「改了不生效」的运维困惑 |
+| C-24 | PDF 导出链路（`xhtml2pdf` + `reportlab`）与中文字体未在生产环境验证 | **最高优先的部署阻塞项**。原表述称 `weasyprint` 是事实错误 —— per_doc 从不用它，`config.weasyprint_bin` 属历史残留，已删除 |
+| C-6 | `markdown-it-py` / `mdit-py-plugins` / `pygments` 为新增生产依赖 | 需确认镜像构建时安装 |
+| C-8 | `jieba` 首次加载会构建词典缓存（数秒） | 建议镜像构建期预热或挂载缓存目录 |
+| C-9 | `PER_DOC_UPLOAD_DIR` 需指向有写权限目录 | 反向代理层建议禁止直接访问 |
+| C-13 | `xhtml2pdf` 渲染大文档 CPU 占用高 | 建议对导出接口限流 |
+| C-17 | 迁移前建议备份目标库 | 迁移脚本不提供「回滚」，需靠备份恢复 |
+| C-22 | 跨域时需设 `PER_DOC_CORS_ORIGINS` 为前端实际域名 | 同源代理则无需 |
 
-**遗留待办**
+### 6.5 D 类：有意裁剪 / 按需扩展（不再作为待办）
 
-- B5：`/api/spaces` 列表需区分「登录用户全部 + 公开库」，可直接复用 `current_user_optional`
-- B7：文档删除时需在 service 层显式递归清理子节点与历史版本
-- B13：后台管理页需要用户列表、启用/禁用、重置密码接口，届时在 `api/admin.py` 复用 `auth_service` 的密码哈希能力
-- 部署：`PER_DOC_SECRET_KEY` 必须替换为随机长字符串；`PER_DOC_SESSION_COOKIE_SECURE=true` 仅在 HTTPS 下开启
-- 部署：`PER_DOC_ALLOW_REGISTER=false` 可关闭公开注册
-
-### B5 文档库模块（2026-11-24）
-
-**完成内容**
-
-| 文件 | 职责 |
-|---|---|
-| `app/utils/identifier.py` | `identify` 生成与校验（文档库 / 文档两套正则） |
-| `app/core/session.py` | 新增访问凭据 Cookie 的签发 / 清除 / 解析 |
-| `app/core/security.py` | `sign_session` / `unsign_session` 支持自定义 salt |
-| `app/core/config.py` | 新增 `access_cookie_name` 配置项 |
-| `app/schemas/space.py` | `SpaceCreate` / `SpaceUpdate` / `SpaceOut` / `SpaceBrief` / `SpaceListOut` / `AccessCheckOut` / `AccessSubmit` |
-| `app/services/space_service.py` | 文档库 CRUD、可见性判定、访问密码校验、级联清理 |
-| `app/api/spaces.py` | 7 个文档库接口 |
-| `app/api/router.py` | 挂载 `spaces.router` |
-| `tests/test_space_service.py` | 63 条：标识规则、增删改查、可见性、访问密码 |
-| `tests/test_spaces_api.py` | 28 条：7 个接口的契约与权限 |
-
-**接口清单**
-
-| 方法 | 路径 | 说明 | 鉴权 |
+| # | 事项 | 来源 | 结论 |
 |---|---|---|---|
-| GET | `/api/spaces` | 文档库列表（支持 `group_name` / `keyword` 过滤） | 公开（按可见性过滤） |
-| POST | `/api/spaces` | 创建文档库 | 登录 + CSRF |
-| GET | `/api/spaces/{key}` | 文档库详情 | 公开（私有库需授权） |
-| PUT | `/api/spaces/{key}` | 更新文档库 | 创建者 + CSRF |
-| DELETE | `/api/spaces/{key}` | 删除文档库（含全部文档） | 创建者 + CSRF |
-| GET | `/api/spaces/{key}/access` | 查询访问授权状态 | 公开 |
-| POST | `/api/spaces/{key}/access` | 提交访问密码 | 公开 |
+| D-1 | 解析器 / 索引器 / 智能体 / 工具插槽的实际实现 | B3 | 设计预留，当前无使用方。智能体能力改由独立 `agent/` 服务提供（见 §3.3），进程内插槽留作未来替代方案 |
+| D-2 | 「角色变更」接口 | B13 偏差 4 | 方案明确「移除角色列」，属有意裁剪 |
+| D-3 | CodeMirror 的搜索面板与多光标编辑 | F11 偏差 3 | 单人编辑场景不需要，按需引入 |
+| D-4 | 导出物落盘 + 异步下载（复用 `plugins.storage`） | B11 | 当前「只在内存中流转」已满足需求，属未来演进项 |
+| D-5 | `EditorToolbar.vue` 的 `selection` 双处取值时序 | F11 | 由 `updateListener` 的 `selectionSet` 统一驱动，实测无问题 |
+| D-6 | `MarkdownViewer` 复用 `LoadingWrapper` | F9 | 纯展示组件无异步数据源 |
 
-**关键决策**
+### 6.6 E 类：工程可靠性 —— ✅ 1 条已闭环（2026-11-30）
 
-1. **建库时自动创建根节点 + 空白文档**：建库时插入一篇名为「空白文档」的根节点，后续文档挂在根节点下，保证每个库一上来就有可编辑的入口。
-2. **`identify` 未填时从名称自动推导**：`suggest_identify()` 把名称转成小写短横线形式；纯中文名无法转出 ASCII 前缀，退化为「前缀 + 随机后缀」保证唯一。
-3. **访问密码用独立 Cookie + 独立 salt**：私有库的授权写在 `per_doc_access` Cookie 里，用 `per_doc.access` salt 签名，与会话令牌（`per_doc.session` salt）互不可冒用；一个 Cookie 记录已授权的多个库 id，避免每个库各发一个 Cookie。
-4. **私有库切换状态时的密码策略**：公开 → 私有必须提供密码；私有 → 公开会**清除**已存的密码哈希，避免残留凭据。
-5. **公开库忽略访问密码**：创建公开库时即使传了 `access_password` 也不落库，避免留下「公开库其实有密码」的困惑状态。
-6. **登录态校验前置到查库之前**：`PUT` / `DELETE` 先校验登录再查文档库，否则未登录者可通过 404 / 403 的差异探测文档库是否存在。
-7. **`doc_count` 实时统计**：按 B2 决策不设缓存字段，列表每次实时 `count`，保证与实际一致。
-8. **删除时显式清理文档**：`md_documents.space_id` 按 B2 决策不级联，`delete_space` 显式 `DELETE` 文档；历史版本与附件在表上已配 `ondelete="CASCADE"`，随文档一并清理。
+| # | 待办 | 来源 | 影响 | 状态与落点 |
+|---|---|---|---|---|
+| E-1 | `start.sh` 在 Windows（Git Bash）下停止不干净：打印「已退出」但 vite / uvicorn 进程仍存活 | R2 | 高 | ✅ 已完成 —— 清理改以「端口」为锚点（`netstat -ano` 反查 Windows PID → `taskkill /F /T`），并新增退出前的端口释放校验；见 `docs/modules/REFACTORING.md` R2 |
 
-**与设计的偏差**
+### 6.7 逐项解决记录
 
-1. **`GET /api/spaces/{key}/tree` 未在本模块实现**：该接口属于 B6 文档树模块，按「不夹带其他模块功能」原则推迟。B5 只负责库本身的 CRUD。
-2. **未实现「复制文档库」**：递归复制文档与附件的能力初版未列入接口清单，故本模块不做。
-3. **未实现「导入 zip / docx 文档库」**：涉及 zip / docx 解析依赖，初版未列入接口清单，留待后续按需立项。
-4. **删除权限收紧为「仅创建者」**：初版只写「登录用户可读写全部文档库」，未区分创建者。本实现收紧为仅创建者可改删，理由是 per_doc 没有团队协作，删除是不可逆操作，应保守。若需放开为「任意登录用户可删」，改 `space_service._require_owner` 一处即可。
-5. **列表接口新增 `group_name` / `keyword` 查询参数**：方案只写了「文档库列表（登录用户全部 + 公开库）」，未定义过滤参数。原型页有「分类分组」区块，故补上这两个过滤维度。
-6. **`SpaceOut` 新增 `is_owner` 字段**：前端需要区分「我的库」与「他人公开库」以决定是否显示编辑入口，该字段由后端计算而非前端比对。
+> 每解决一项，在本表追加一行；同时在对应 `docs/modules/*.md` 的「遗留待办」区块里
+> 把该条改为 `→ **已在 X 完成**`（说明）。**两处必须同步改**，
+> 否则下次重新抽取清单会重复计为未闭环。
 
-**遗留待办**
-
-- B6：实现 `GET /api/spaces/{key}/tree`，复用 B5 的 `require_space` 与可见性判定
-- B7：文档删除时需在 service 层显式递归清理子节点与历史版本
-- B11：附件存储目录按 `space.identify` 分目录（`uploads/{identify}` 约定），B11 实现 `StorageBackend` 时对齐
-- B13：后台管理页的文档库列表与删除操作可复用本模块的 service
-- 部署：`PER_DOC_ACCESS_COOKIE_NAME` 可自定义访问凭据 Cookie 名（默认 `per_doc_access`）
-
-### B6 文档树模块（2026-11-24）
-
-**完成内容**
-
-| 文件 | 职责 |
-|---|---|
-| `app/services/tree_service.py` | 树构建、排序值分配、同级重排、节点移动与环校验 |
-| `app/schemas/tree.py` | `TreeNodeOut` / `TreeSpaceOut` / `SpaceTreeOut` 数据契约 |
-| `app/api/tree.py` | `GET /api/spaces/{key}/tree` 接口 |
-| `app/api/router.py` | 挂载 `tree.router` |
-| `tests/test_tree_service.py` | 25 条：树构建、排序分配、节点移动 |
-| `tests/test_tree_api.py` | 7 条：接口契约与权限 |
-
-**接口清单**
-
-| 方法 | 路径 | 说明 | 鉴权 |
-|---|---|---|---|
-| GET | `/api/spaces/{key}/tree` | 读取文档树（递归结构） | 公开（私有库需授权） |
-
-**关键决策**
-
-1. **服务端拼树，不返回扁平列表**：常见做法是返回扁平节点列表交给前端树组件自行拼装，per_doc 直接在 `build_tree` 中按 `parent_id` 递归嵌套，前端只负责渲染与拖拽，减少前端拼树逻辑与不一致风险。
-2. **一次查询拉全量节点**：先 `list_documents` 拉取该库全部节点并建立 `document_id → 节点` 索引，再统一挂载父子关系，避免 N+1 查询。
-3. **脏数据降级而非丢弃**：父节点不存在的节点降级为顶层节点，保证「孤儿节点」不会连带丢失其子树之外的同级数据；`is_dir` 由是否有子节点推导，不依赖 `is_open`。
-4. **排序值取同级最大值 + 1**：初版取「同级已有节点数 + 1」，在同级 `order_sort` 被外部批量改写后可能产生重复值；本模块改为取 `max(order_sort) + 1`，保证唯一。
-5. **移动时先重排旧父级再改父级**：必须先按旧父级重排（排除正在移动的节点）再修改 `parent_id`，否则同一 Session 内查询条件会因父级已变更而漏掉旧父级下的其它节点，导致排序值错乱（已在自测中捕获并修复）。
-6. **环校验沿 `parent_id` 向上回溯**：禁止把节点挂到自身、自身子节点或更深后代之下，并带环检测防止脏数据导致的死循环。
-7. **service 层返回内部 dataclass 而非 Pydantic schema**：service 不产出响应契约，`TreeNode` → `TreeNodeOut` 的转换在 api 层完成，保持「api 组装响应」的分层约定。
-
-**与设计的偏差**
-
-1. **节点移动的 HTTP 接口推迟到 B7**：初版把 `POST /api/spaces/{key}/documents/{id}/move` 列在文档路由下，属 B7 范围。本模块只交付 `GET .../tree`，但把移动与排序维护的完整逻辑（`move_document` / `reorder_siblings` / `validate_move`）实现在 `tree_service` 中并配齐单测，B7 直接调用即可，不重复实现。
-2. **未实现 `is_open` 的语义改写**：`is_open` 取 0 收起 / 1 展开 / 2 空目录。本模块按原值透传给前端，不在读取路径上推断展开状态——展开状态是用户偏好，应由显式写操作（B7）变更，读路径隐式改写会导致「读一次就展开」的意外行为。
-3. **未实现 `DocumentTree` 的 `state` / `a_attr` 字段**：这两个字段服务于前端树组件的选中态与展开态，per_doc 前端用 Vue 组件自行管理选中态，无需服务端下发。
-4. **`total` 字段为新增**：初版接口示例没有总数，但前端分页与空状态判断需要文档总数，故在响应中补上（实时统计，与 B5 的 `doc_count` 口径一致）。
-
-**遗留待办**
-
-- B7：`POST /api/spaces/{key}/documents/{id}/move` 接口需调用 `tree_service.move_document`，写操作要加 CSRF 校验
-- B7：新建文档时用 `tree_service.next_order_sort` 分配 `order_sort`，不要另写一套计数逻辑
-- B7：文档删除时需在 service 层显式递归清理子节点与历史版本，并调用 `reorder_siblings` 消除旧父级下的排序空洞
-- B7：`is_open` 的展开/收起需要独立的写接口（当前无入口）
-- B8：渲染模块落地后，`Document.content` 的 HTML 内容不影响树结构，本模块无需改动
+| 序号 | 清单编号 | 日期 | 处理结果 | 涉及文件 / 说明 |
+|---|---|---|---|---|
+| 1–13 | B-1 ~ B-13 | 2026-11-29 | ✅ 已确认闭环（模块档案标记已回填） | 13 条纯文档回填，**无代码改动**。逐条明细见 `docs/modules/BACKEND.md` 与 `docs/modules/FRONTEND.md` |
+| 14–23 | A-1 ~ A-10 | 2026-11-29 | ✅ 已完成（模块档案标记已回填） | 10 条真实代码改动。逐条明细见 §6.2 表的「状态与落点」列 |
+| 24 | C-1 | 2026-11-29 | ✅ 已加代码兜底 | `app/core/config.py` 的 `warn_insecure_defaults()`：检测占位密钥并打 WARNING。**部署方仍须替换密钥** —— 代码只能提醒，无法代劳生成 |
+| 25 | C-2 | 2026-11-29 | ✅ 已在代码层收口 | 删除作用于生产 engine 的 `create_all()` / `drop_all()`，改为 `create_all_for_test(engine)`，传入配置指向的 engine 时直接抛 `RuntimeError` |
+| 26 | C-12 / C-24 | 2026-11-29 | ✅ 文档口径已修正 | **修正一处事实错误**：原称导出依赖 `weasyprint`，实际链路是 `xhtml2pdf` + `reportlab`。已删除 `config.weasyprint_bin` 残留字段；`PER_DOC_EXPORT_FONT` 的口径改为「`md_options.export_font` 是运行期权威源，环境变量仅作首次建库默认值」 |
+| 27 | E-1 | 2026-11-30 | ✅ 已完成 | `start.sh` 的进程清理重写：锚点由「MSYS PID」改为「**端口**」；新增 `msys_to_windows_pid()` 做 PID 空间映射；新增退出前 `verify_ports_released()` 端口释放校验。详见 `docs/modules/REFACTORING.md` R2 |
+| 28 | AG-0 | 2026-12-01 | ✅ 已完成 | 文档重构：ARCHITECTURE 拆分归档 + 三份模块档案 + 契约独立成文 + 统计脚本改造。验证见 `docs/modules/AGENT.md` AG0 |
+| 29 | AG-9 | 2026-12-01 | ✅ 已完成 | token 用量采集 + 内部上报：回调采集（多轮累加、缺失降级估算）→ `POST /api/internal/agent/usage`（共享密钥鉴权）→ `md_logs`（`action=agent_chat`）。验证见 `docs/modules/AGENT.md` AG9 |
 
 ---
 
@@ -484,27 +528,75 @@ src/
 ```text
 per_doc/
 ├── .cursor/rules/      # 全局规则（global.mdc / personal.mdc）
+├── start.sh            # ★ 一键启动脚本（拉起前后端 + 端口校验式清理）
 ├── backend/
 │   ├── rules/          # 后端规则
 │   ├── app/            # 应用代码
 │   │   ├── migrations/ # Alembic（env.py + versions/）
 │   │   ├── core/      # 配置、异常、安全、会话、依赖注入
-│   │   ├── db/        # Base、engine、session
+│   │   ├── db/        # Base、engine、session、fts
 │   │   ├── models/    # 7 张表映射
 │   │   ├── schemas/   # Pydantic 数据契约
 │   │   ├── api/       # HTTP 边界（router.py 统一挂载）
 │   │   ├── services/  # 业务核心
-│   │   ├── utils/     # 纯函数工具（identify 生成等）
+│   │   ├── clients/   # ★ 外部服务 HTTP 客户端（agent_client）
+│   │   ├── utils/     # 纯函数工具（identify 生成、diff 计算等）
 │   │   └── plugins/   # base.py（契约）+ registry.py（注册表）+ 7 个插槽目录
-│   ├── scripts/        # init_db / 迁移脚本
+│   ├── scripts/        # init_db / 迁移与校验脚本
 │   └── tests/
 ├── frontend/
 │   ├── rules/          # 前端规则
 │   └── src/
+│       ├── api/        # F3：Axios 封装 + 类型定义 + 资源函数
+│       ├── plugins/    # F2：base.ts（契约）+ registry.ts + 3 个插槽目录
+│       ├── assets/     # 设计变量与全局样式
+│       ├── components/ # F5/F8/F9/F11/F13：可复用组件
+│       ├── composables/# 组合式函数
+│       ├── layouts/    # 页面布局
+│       ├── stores/     # F4：auth / spaces / document / app
+│       ├── utils/      # 纯函数工具
+│       ├── views/      # 页面级组件
+│       ├── router/     # F1：路由表与守卫
+│       ├── App.vue
+│       └── main.ts
+│   ├── scripts/        # 前端自测脚本
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── tsconfig.json
+├── agent/               # ★ 独立智能体服务（2026-12 起，见 docs/modules/AGENT.md）
+│   ├── pyproject.toml  # 独立依赖（langchain / langgraph）
+│   ├── app/
+│   │   ├── core/       # 配置、异常、服务间鉴权、日志
+│   │   ├── llm/        # ★ OpenAI 兼容协议接入 + token 用量采集
+│   │   ├── graph/      # LangGraph 状态图 / 节点 / checkpointer / HITL 中间件
+│   │   ├── agents/     # 智能体契约 + 注册表 + kb_qa
+│   │   ├── tools/      # 工具契约 + 注册表 + per_doc 工具
+│   │   ├── skills/     # SKILL.md 解析 + 渐进式加载
+│   │   ├── sandbox/    # ★ 本地子进程沙箱（AST 白名单 + 资源上限）
+│   │   ├── retrieval/  # 检索策略（MVP: FTS；M2: +向量）
+│   │   └── integrations/ # per_doc HTTP 客户端
+│   ├── skills/         # 自带 skills 目录（本地，可直接编辑）
+│   ├── tests/
+│   └── data/           # 会话库（SQLite，独立文件）
 ├── docs/
-│   └── ARCHITECTURE.md # ★ 本文档
+│   ├── README.md       # 文档导航
+│   ├── ARCHITECTURE.md # ★ 本文档：架构总纲
+│   ├── AGENT_EXECUTION_PLAN.md # ★ 智能体重构执行台账（重开对话先读）
+│   ├── modules/        # 模块档案（BACKEND / FRONTEND / CONTRACT / REFACTORING / AGENT）
+│   └── history/        # 归档原文（只读）
 ├── prototype/          # 界面原型（评审用）
+├── FRAMEWORK.md        # 框架逻辑总览（运行时说明书）
 └── RULES.md            # 规则索引
 ```
 
 ---
+
+## 8. 文档维护约定
+
+| 约定 | 说明 |
+|---|---|
+| **改完模块要回填两处** | `docs/ARCHITECTURE.md` 的 §5 进度总表 + 对应 `docs/modules/*.md` 的模块档案 |
+| **模块档案统一结构** | 每个模块固定用「状态行 → 设计要点 → 关键决策 → 实现与设计的偏差 → 遗留待办 → 遗留观察」小节，便于横向检索与脚本解析 |
+| **统计口径以脚本为准** | §6 的数字不手抄，跑 `python -m scripts.count_legacy_todos` 取实时输出 |
+| **历史记录只归档不删除** | 已完结模块的决策依据留在 `docs/modules/`，原文留在 `docs/history/` |
+| **总纲不写历史** | `docs/ARCHITECTURE.md` 只描述「系统现在长什么样」，不描述「当初为什么这么选」 |

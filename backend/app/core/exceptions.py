@@ -110,3 +110,15 @@ class DatabaseError(AppError):
     code = 5000
     message = "数据操作失败"
     http_status = 500
+
+
+class UpstreamError(AppError):
+    """上游依赖不可用：智能体服务连接失败、返回异常等。
+
+    这类错误对用户可读为「智能体服务暂时不可用」，但**不暴露内部细节**
+    （上游 URL、密钥、堆栈一律不透传）。
+    """
+
+    code = 5020
+    message = "智能体服务暂时不可用"
+    http_status = 502
